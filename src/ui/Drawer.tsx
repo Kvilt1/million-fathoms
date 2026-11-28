@@ -48,30 +48,43 @@ export function Drawer() {
 }
 
 function PaneLog() {
-  const { S } = useGame();
-  if (!S.rolls) return <p className="empty">No rolls yet. Close this and press Roll, and every number you land will be listed here.</p>;
-  const max = Math.max(...S.tiers, 1), top = S.best!;
-  const rarest = Object.keys(S.badges).map(n => BY_NAME.get(n)!).sort((a, b) => b.ep - a.ep)[0];
+  const { S, D, V } = useGame();
+  const desc = V.mode === 'descent';
+  const rolls = desc ? D.rolls : S.rolls, life = desc ? D.life : S.life, tiers = desc ? D.tiers : S.tiers, badges = desc ? D.badges : S.badges;
+  if (!rolls) return <p className="empty">No rolls yet. Close this and press Roll, and every number you land will be listed here.</p>;
+  const max = Math.max(...tiers, 1);
+  const rarest = Object.keys(badges).map(n => BY_NAME.get(n)!).sort((a, b) => b.ep - a.ep)[0];
+  const deepest = desc ? Object.keys(D.best).map(Number).sort((a, b) => b - a)[0] : 0;
+  const top = desc ? D.best[deepest] : S.best!;
   return <>
     <div className="cards3">
-      <div className="mini"><b>{fmt(S.rolls)}</b><span>Rolls</span></div>
-      <div className="mini"><b>{fmt(S.life)}</b><span>Lifetime EP</span></div>
-      <div className="mini"><b>{fmt(S.life / S.rolls)}</b><span>Average EP</span></div>
-      <div className="mini"><b>{fmt(top.n)}</b><span>Best roll, {fmt(top.total)} EP</span></div>
+      <div className="mini"><b>{fmt(rolls)}</b><span>Rolls</span></div>
+      <div className="mini"><b>{fmt(life)}</b><span>Lifetime EP</span></div>
+      <div className="mini"><b>{fmt(life / rolls)}</b><span>Average EP</span></div>
+      {top && <div className="mini"><b>{fmt(top.n)}</b><span>{desc ? `Best at depth ${deepest}` : 'Best roll'}, {fmt(top.total)} EP</span></div>}
       <div className="mini"><b>{rarest ? rarest.name : 'None'}</b><span>Rarest badge found</span></div>
     </div>
     <div className="tiersbars">
-      {TIERS.map((t, i) => <div key={t.name} className="tb" style={cssVars({ '--c': t.color })}><b>{t.name}</b><div className="bar"><i style={{ width: `${100 * S.tiers[i] / max}%` }} /></div><span>{fmt(S.tiers[i])}</span></div>).reverse()}
+      {TIERS.map((t, i) => <div key={t.name} className="tb" style={cssVars({ '--c': t.color })}><b>{t.name}</b><div className="bar"><i style={{ width: `${100 * tiers[i] / max}%` }} /></div><span>{fmt(tiers[i])}</span></div>).reverse()}
     </div>
     <h3>Latest rolls</h3>
-    <table>
-      <thead><tr><th>Number</th><th className="r">EP</th><th>Tier</th><th className="r">New</th></tr></thead>
-      <tbody>{S.log.map((l, i) => (
-        <tr key={i} className="go" data-n={l.n} onClick={() => setTab('check', l.n)}>
-          <td>{fmt(l.n)}</td><td className="r">{fmt(l.t)}</td><td style={{ color: TIERS[l.k].color }}>{TIERS[l.k].name}</td><td className="r">{l.f || ''}</td>
-        </tr>
-      ))}</tbody>
-    </table>
+    {desc
+      ? <table id="dLog">
+        <thead><tr><th>Number</th><th className="r">Depth</th><th className="r">EP</th><th>Tier</th><th className="r">New</th></tr></thead>
+        <tbody>{D.log.map((l, i) => (
+          <tr key={i} className="go" data-n={l.n} title="Replay this roll" onClick={() => watch(l.n, l.d)}>
+            <td>{fmt(l.n)}</td><td className="r">{l.d}</td><td className="r">{fmt(l.t)}</td><td style={{ color: TIERS[l.k].color }}>{TIERS[l.k].name}</td><td className="r">{l.f || ''}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+      : <table>
+        <thead><tr><th>Number</th><th className="r">EP</th><th>Tier</th><th className="r">New</th></tr></thead>
+        <tbody>{S.log.map((l, i) => (
+          <tr key={i} className="go" data-n={l.n} onClick={() => setTab('check', l.n)}>
+            <td>{fmt(l.n)}</td><td className="r">{fmt(l.t)}</td><td style={{ color: TIERS[l.k].color }}>{TIERS[l.k].name}</td><td className="r">{l.f || ''}</td>
+          </tr>
+        ))}</tbody>
+      </table>}
   </>;
 }
 
@@ -132,16 +145,17 @@ function Trend({ name, d }: { name: string; d: number }) {
 }
 
 function PaneSets() {
-  const { S } = useGame();
+  const { S, D, V } = useGame();
+  const badges = V.mode === 'descent' ? D.badges : S.badges;
   return <>
     <p>Sets group badges into collections. They don't change your score. Finish all 16 for bragging rights.</p>
     <div className="sets">{SETS.map(s => {
-      const n = setDone(S, s), full = n === s.members.length;
+      const n = setDone(badges, s), full = n === s.members.length;
       return (
         <div key={s.name} className={full ? 'set full' : 'set'}>
           <h4>{s.name}<span>{n}/{s.members.length}</span></h4>
           <div className="bar"><i style={{ width: `${100 * n / s.members.length}%` }} /></div>
-          <p>{s.desc} {s.members.map((m, i) => <span key={m}>{i > 0 && ', '}{S.badges[m] ? <b>{m}</b> : m}</span>)}</p>
+          <p>{s.desc} {s.members.map((m, i) => <span key={m}>{i > 0 && ', '}{badges[m] ? <b>{m}</b> : m}</span>)}</p>
         </div>
       );
     })}</div>

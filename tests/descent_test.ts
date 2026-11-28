@@ -9,7 +9,8 @@ import { BADGES, context, earnedBadges, ROLLS } from '../src/game/rules.js';
 import { scoreRoll, TIERS } from '../src/game/score';
 import CLASSIC from '../src/game/data.json';
 import DATA from '../src/descent/data.json';
-import { sizeAt, scoreAt, FLOORS, rollsBelowAt, reelsAt, BADGES_AT, STATS, rollAt, sampleTotal, trend } from '../src/descent/score';
+import { sizeAt, scoreAt, FLOORS, rollsBelowAt, reelsAt, BADGES_AT, STATS, rollAt, sampleTotal, trend, POSSIBLE, opensAt } from '../src/descent/score';
+import { DREVEAL, REVEAL, badgeMs, descentBadgeMs } from '../src/game/timing';
 import { TABLE, LEVELS, gain, depthOf, bar, maxed, leadU } from '../src/descent/levels';
 import { PACING } from '../src/descent/pacing';
 import { parseDescent, serializeDescent, freshDescent, loadDescent, saveDescentNow, DESCENT_KEY, loadMode, saveMode } from '../src/descent/save';
@@ -38,6 +39,13 @@ ok(BADGES.every(b => eps[b.name].every((e, i) => i === 5 || (counts[b.name][i] ?
 ok(BADGES.every(b => eps[b.name][5] === ce[b.name]), 'depth 6: EP table is Classic\'s, quirks included');
 ok(BADGES_AT[0].some(b => b.count === 0) && BADGES_AT[5].every(b => b.count > 0), 'some badges are locked by depth at depth 1; none at depth 6');
 ok(trend('Six Digits', 6) === 'new' && trend('Seven', 3) === 'up' && trend('Even', 2) === 'same' && trend('Pair', 1) === null, 'value trend vs the depth above');
+
+ok(POSSIBLE.join() === '61,98,139,182,210,233' && [2, 3, 4, 5, 6].map(opensAt).join() === '37,41,43,28,23', `each new reel opens badges: ${[2, 3, 4, 5, 6].map(opensAt).join(', ')}`);
+
+/* ---------- Reveal timing ---------- */
+ok(descentBadgeMs('show', 0) === 150 && [1, 2, 3, 4, 5].every(t => descentBadgeMs('show', t) === badgeMs('show', t)), 'Descent Normal: Common badges hold 150 ms, Uncommon and up keep the full hold');
+ok(REVEAL.show.badge === 1000 && badgeMs('show', 0) === 1000, 'Classic reveal timing is unchanged');
+ok(DREVEAL.fast.hold.every((v, t) => v <= badgeMs('fast', t)) && DREVEAL.show.count[0] < DREVEAL.show.hold[0], 'Descent Fast is never slower than Classic Fast; a Common badge counts up inside its hold');
 
 /* ---------- Depth 6 is Classic ---------- */
 const PROTECTED: [number, number][] = [[61287, 4634], [142857, 8131], [420420, 100133055], [1000000, 131081274], [403602, 1759]];
@@ -95,7 +103,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   const mem = new Map<string, string>();
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
   ok(JSON.stringify(loadDescent()) === JSON.stringify(freshDescent()), 'no save: fresh Descent at depth 1, level 1');
-  const s = { ...freshDescent(), level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 321, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 } };
+  const s = { ...freshDescent(), level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 321, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, life: TABLE[11].start + 77, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1 }] };
   saveDescentNow(s);
   ok(mem.has(DESCENT_KEY) && !mem.has('million-fathoms-v1'), 'Descent saves under its own key, not Classic\'s');
   ok(JSON.stringify(loadDescent()) === JSON.stringify(s), 'save and load round-trip');
@@ -105,6 +113,8 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   const behind = parseDescent(JSON.stringify({ ...s, level: 1, depth: 1, xp: TABLE[7].start }));
   ok(behind.level === 8 && behind.depth === 2, 'a level the XP already passed is caught up on load');
   ok(parseDescent('not json').level === 1 && parseDescent(null).xp === 0, 'unreadable saves start fresh');
+  const older = parseDescent(JSON.stringify({ level: 3, depth: 1, xp: TABLE[2].start, rolls: 9, log: [{ n: 1 }, { n: 4, d: 1, t: 900, k: 1, f: 0 }] }));
+  ok(older.life === TABLE[2].start && older.tiers.length === 7 && older.log.length === 1, 'a save without lifetime EP, tiers or a valid log is filled in');
   ok(loadMode() === 'classic', 'mode defaults to Classic'); saveMode('descent'); ok(loadMode() === 'descent', 'mode is remembered');
 }
 

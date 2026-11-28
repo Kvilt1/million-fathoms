@@ -1,10 +1,11 @@
 /* Small pieces shared by the haul list, the drawer and the check panel. */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { TIERS, badgeColor, fmt, type Badge } from '../game/score';
+import { TIERS, badgeColor, compact, fmt, type Badge } from '../game/score';
 import { GLYPHS, glyphId } from '../game/glyphs';
 import { useGame, type HaulRow, type NowView } from '../game/controller';
-import { reelsAt, sizeAt } from '../descent/score';
-import { TABLE } from '../descent/levels';
+import { reelsAt, sizeAt, opensAt, STATS } from '../descent/score';
+import { TABLE, LEVELS } from '../descent/levels';
+import { PACING } from '../descent/pacing';
 import { banner } from './ascii';
 
 export const cssVars = (v: Record<string, string>) => v as CSSProperties;
@@ -55,9 +56,8 @@ export function Clock() {
 
 /* The last rolls as one line of characters, oldest first: the deeper the tier, the heavier the mark. */
 const MARK = '.:-=+#@';
-export function Hist() {
-  const { S } = useGame();
-  const last = S.log.slice(0, 26).reverse();
+export function Hist({ log }: { log: { k: number }[] }) {
+  const last = log.slice(0, 26).reverse();
   if (!last.length) return null;
   return <span className="hist" id="hist" aria-label="Tiers of your latest rolls"><span className="k">hist </span>{last.map((l, i) => <i key={i} style={cssVars({ '--c': TIERS[l.k].color })}>{MARK[l.k]}</i>)}</span>;
 }
@@ -117,21 +117,33 @@ export function LevelBar() {
         <b>Lv {l.level}</b> · Depth {l.depth} · {l.maxed ? <span>Max</span> : <span>{fmt(l.have)} / {fmt(l.need)} EP</span>}
       </div>
       <div className="lvl-bar"><i className={l.snap ? 'snap' : ''} style={{ width: `${100 * l.have / l.need}%` }} /></div>
+      <div className="lvl-sub" id="lvlSub">{levelTeaser(l)}</div>
       {V.gain && <span key={V.gain.key} className="lvl-gain" aria-hidden="true">+{fmt(V.gain.ep)} EP</span>}
     </div>
   );
 }
+/** Under the bar: the rolls left at a typical roll, and what the next reel opens. */
+function levelTeaser(l: { level: number; depth: number; have: number; need: number; maxed: boolean }) {
+  if (l.maxed) return 'Max level. Resurface is coming.';
+  const per = STATS[l.depth - 1].median, left = Math.max(1, Math.ceil((l.need - l.have) / per));
+  const parts = [`~${fmt(left)} roll${left === 1 ? '' : 's'} to Lv ${l.level + 1 > LEVELS ? 'max' : l.level + 1}`];
+  if (l.depth < PACING.maxDepth) {
+    const levels = l.depth * PACING.levelsPerDepth - l.level + 1;
+    parts.push(`reel ${l.depth + 1} in ${levels} level${levels === 1 ? '' : 's'}: +${opensAt(l.depth + 1)} badges`);
+  }
+  return parts.join(' · ');
+}
 
 /* Descent's idle chart: each depth's zone, reels and roll space, with the current one marked. */
 export function DepthLadder() {
-  const { V } = useGame();
+  const { V, D } = useGame();
   return (
     <div className="ladder" id="depthLadder">
       {[1, 2, 3, 4, 5, 6].map(d => {
         const t = TIERS[d - 1], here = d === V.lvl.depth, past = d < V.lvl.depth;
         return (
           <div key={d} className={here ? 'here' : past ? '' : 'deep'} style={cssVars({ '--c': t.color })}>
-            <b>Depth {d}</b><span>{t.zone}</span><i title={`Rolls 0 to ${fmt(sizeAt(d) - 1)}`}>{d === 1 ? '1 reel' : `${reelsAt(d) === 7 ? 6 : d} reels · Lv ${TABLE[(d - 1) * 5].level}`}</i>
+            <b>Depth {d}</b><span>{t.zone}{D.best[d] && <em className="best"> · best {compact(D.best[d].total)}</em>}</span><i title={`Rolls 0 to ${fmt(sizeAt(d) - 1)}`}>{d === 1 ? '1 reel' : `${reelsAt(d) === 7 ? 6 : d} reels · Lv ${TABLE[(d - 1) * 5].level}`}</i>
           </div>
         );
       }).reverse()}

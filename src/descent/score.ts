@@ -24,6 +24,10 @@ export const BADGES_AT: Badge[][] = Array.from({ length: DEPTHS }, (_, i) => ALL
 }));
 const BY_NAME_AT = BADGES_AT.map(list => new Map(list.map(b => [b.name, b])));
 export const badgeAt = (name: string, d: number) => BY_NAME_AT[d - 1].get(name)!;
+/** How many badges can happen at each depth (61, 98, 139, 182, 210, 233). */
+export const POSSIBLE = BADGES_AT.map(list => list.filter(b => b.count > 0).length);
+/** Badges a new reel opens: possible at depth d but not at d - 1. */
+export const opensAt = (d: number) => d <= 1 ? POSSIBLE[0] : POSSIBLE[d - 1] - POSSIBLE[d - 2];
 /** The shallowest depth where a badge can happen. */
 export const firstDepth = (name: string) => counts[name].findIndex(c => c > 0) + 1;
 /** How a badge's value moved from the depth above: 'new' if it couldn't happen there. */

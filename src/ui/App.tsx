@@ -54,7 +54,7 @@ export function App() {
 
         <section className="console" aria-label="Roll console">
           <div className="machine">
-            <Box title="/dev/lead0" right={`0..${desc ? sizeAt(V.lvl.depth) - 1 : 1000000}`} />
+            <Box title="/dev/lead0" right={`0..${desc ? sizeAt(V.reelDepth) - 1 : 1000000}`} />
             <div className="reels" id="reels" ref={reels} aria-hidden="true" />
             <div className="hex" id="hex" aria-hidden="true" />
           </div>
@@ -78,7 +78,7 @@ export function App() {
               <div className="seg" role="group" aria-label="Speed">
                 {SPEEDS.map(([k, l]) => <button key={k} data-speed={k} aria-pressed={S.opts.speed === k} onClick={ui(() => setSpeed(k))}>{l}</button>)}
               </div>
-              {!desc && <Hist />}
+              <Hist log={desc ? D.log : S.log} />
             </div>
           </div>
         </section>
@@ -102,7 +102,7 @@ export function App() {
               <kbd aria-hidden="true">{HOTKEY[k]}</kbd>
               <span className="lb">{DOCK[k]}</span>
               {k === 'codex' && <em id="dockBadges">{found}/233</em>}
-              {k === 'sets' && <em id="dockSets">{setsComplete(S)}/16</em>}
+              {k === 'sets' && <em id="dockSets">{setsComplete(desc ? D.badges : S.badges)}/16</em>}
               {k === 'check' && <span className="lg"> a number</span>}
               {k === 'how' && <span className="lg"> it scores</span>}
             </button>

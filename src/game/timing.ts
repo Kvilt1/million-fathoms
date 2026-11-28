@@ -24,6 +24,15 @@ export const REVEAL: Record<'show' | 'fast', { badge: number; extra: number[]; c
   fast: { badge: 50, extra: [0, 0, 10, 20, 30, 40], count: 40, outranked: 100, lead: 0 },
 };
 export const badgeMs = (speed: 'show' | 'fast', tier: number) => REVEAL[speed].badge + REVEAL[speed].extra[tier];
+/** Descent's reveal, by badge rarity (Common, Uncommon, Rare, Epic, Anomaly, Mythic). Most paid badges are
+    Common, so they flash by and the full hold is kept for the badges that earn it. Classic keeps REVEAL.
+    hold:  how long each badge stays up
+    count: how long the EP total takes to count up to include it */
+export const DREVEAL: Record<'show' | 'fast', { hold: number[]; count: number[] }> = {
+  show: { hold: [150, 1000, 1300, 1500, 1800, 2200], count: [120, 420, 420, 420, 420, 420] },
+  fast: { hold: [30, 50, 60, 70, 80, 90], count: [25, 40, 40, 40, 40, 40] },
+};
+export const descentBadgeMs = (speed: 'show' | 'fast', tier: number) => DREVEAL[speed].hold[tier];
 
 /** Descent, after the reveal: the roll's EP climbs into the level bar, then each level-up plays in turn.
     climb:  the "+EP" label rising from the counter into the bar

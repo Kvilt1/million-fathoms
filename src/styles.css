@@ -147,8 +147,10 @@ canvas#fx { pointer-events: none; z-index: 40; }
 .lvl-text span { color: var(--ink); }
 .lvl-bar, .bar { position: relative; height: 1em; line-height: 1; overflow: hidden; white-space: nowrap; color: var(--faint); letter-spacing: 0; }
 .lvl-bar { margin: 4px 1.4ch 0; font-size: 20px; }
+.lvl-sub { margin-top: 3px; font-size: 16px; line-height: 1; color: var(--dim); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lvl-bar::before, .bar::before { content: var(--dots); }
-.lvl::before, .lvl::after { position: absolute; bottom: 4px; font-size: 20px; line-height: 1; color: var(--c); }
+/* the [ ] around the bar sit level with it: padding + the text line + the bar's top margin */
+.lvl::before, .lvl::after { position: absolute; top: 29px; font-size: 20px; line-height: 1; color: var(--c); }
 .lvl::before { content: "["; left: 1ch; } .lvl::after { content: "]"; right: 1ch; }
 .lvl-bar i, .bar i { position: absolute; left: 0; top: 0; height: 100%; overflow: hidden; font-style: normal; color: var(--c, var(--amber)); text-shadow: 0 0 6px color-mix(in srgb, var(--c, var(--amber)) 60%, transparent); background: var(--panel); }
 .lvl-bar i::before, .bar i::before { content: var(--hashes); }
@@ -265,6 +267,7 @@ canvas#fx { pointer-events: none; z-index: 40; }
 .ladder i { color: var(--ink); font-style: normal; }
 .ladder .here { background: color-mix(in srgb, var(--c) 14%, transparent); box-shadow: inset 2px 0 0 var(--c); }
 .ladder .deep b, .ladder .deep span, .ladder .deep i { opacity: .45; }
+.ladder .best { font-style: normal; color: var(--ink); }
 .lvtab { font-size: 16px; white-space: nowrap; }
 .lvtab tr.here td { color: var(--bg); background: var(--amber); }
 .hint { padding: 4px 4px 8px; margin: 0; color: var(--dim); font-size: 17px; }
@@ -469,6 +472,8 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 20px; border: 0; bord
   .dock .lb::before { content: "["; color: var(--amber); } .dock .lb::after { content: "]"; color: var(--amber); }
   .toasts { bottom: 44px; }
   .lvl-text { font-size: 17px; letter-spacing: 0; }
+  .lvl-sub { font-size: 14px; letter-spacing: 0; }
+  .lvl::before, .lvl::after { top: 26px; }
   .sheet { padding: 1.2em 1.3ch .8em; }
   .pane { padding: 10px 2px 12px; }
 }

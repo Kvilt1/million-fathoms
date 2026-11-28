@@ -1,5 +1,3 @@
-import type { SaveState } from './save';
-
 export interface BadgeSet { name: string; desc: string; members: string[] }
 export const SETS: BadgeSet[] = [
   ['The Casino', 'Poker hands and dice values.', 'Royal Flush|Straight Flush|Straight|Five of a Kind|Contiguous Three Pair|Contiguous Full House|Three Pair|Four of a Kind|Low Ball|High Roller|Contiguous Two Pair|Flush|Contiguous Trips|Blackjack|Full House|Snake Eyes|Three of a Kind|Two Pair|Contiguous Pair|Pair'],
@@ -19,5 +17,7 @@ export const SETS: BadgeSet[] = [
   ['Emergency Services', 'The numbers you dial when something is wrong.', 'Exact Emergency|Mayday|Not Found|Error 404|Emergency'],
   ['On the Clock', 'Dates and times hiding in digits.', 'Exact Calendar|Groundhog Day|Full Day|Always|Calendar'],
 ].map(([name, desc, list]) => ({ name, desc, members: list.split('|') }));
-export const setDone = (S: SaveState, s: BadgeSet) => s.members.filter(m => S.badges[m]).length;
-export const setsComplete = (S: SaveState) => SETS.filter(s => setDone(S, s) === s.members.length).length;
+/** Members of a set found so far, from a badge tally (Classic's or Descent's). */
+export const setDone = (badges: Record<string, number>, s: BadgeSet) => s.members.filter(m => badges[m]).length;
+export const setsComplete = (badges: Record<string, number>) => SETS.filter(s => setDone(badges, s) === s.members.length).length;
+export const completeSets = (badges: Record<string, number>) => new Set(SETS.filter(s => setDone(badges, s) === s.members.length).map(s => s.name));

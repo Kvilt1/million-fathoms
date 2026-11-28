@@ -6,14 +6,18 @@ export const DESCENT_KEY = 'million-fathoms-descent-v1';
 export const MODE_KEY = 'million-fathoms-mode';
 export type Mode = 'classic' | 'descent';
 export interface DBest { n: number; total: number; tier: number }
+/** One logged roll: number, depth, EP, tier, new badges. */
+export interface DLog { n: number; d: number; t: number; k: number; f: number }
 export interface DescentSave {
   v: 1;
   depth: number; level: number; /** lifetime Descent EP */ xp: number; rolls: number;
   /** best roll at each depth, keyed '1' to '6' */ best: Record<string, DBest>;
   /** badges found in Descent and how often, for the codex */ badges: Record<string, number>;
   /** the last roll, to show again on load */ last: { n: number; d: number } | null;
+  /** lifetime Descent EP, rolls per tier, and the latest 300 rolls, newest first */ life: number; tiers: number[]; log: DLog[];
 }
-export const freshDescent = (): DescentSave => ({ v: 1, depth: 1, level: 1, xp: 0, rolls: 0, best: {}, badges: {}, last: null });
+export const freshDescent = (): DescentSave => ({ v: 1, depth: 1, level: 1, xp: 0, rolls: 0, best: {}, badges: {}, last: null, life: 0, tiers: [0, 0, 0, 0, 0, 0, 0], log: [] });
+const isLog = (l: unknown): l is DLog => !!l && typeof l === 'object' && ['n', 'd', 't', 'k', 'f'].every(k => typeof (l as Record<string, unknown>)[k] === 'number');
 
 const num = (v: unknown, lo: number, hi: number, dflt: number) => typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.floor(v))) : dflt;
 /** Read a stored save, repairing anything out of range. A level the XP has already passed is caught up
@@ -30,6 +34,9 @@ export function parseDescent(raw: string | null): DescentSave {
       best: p.best && typeof p.best === 'object' ? p.best : {},
       badges: p.badges && typeof p.badges === 'object' ? p.badges : {},
       last: p.last && typeof p.last.n === 'number' && typeof p.last.d === 'number' ? { n: p.last.n, d: p.last.d } : null,
+      life: num(p.life, 0, Number.MAX_SAFE_INTEGER, xp),
+      tiers: Array.isArray(p.tiers) && p.tiers.length === 7 ? p.tiers.map((v: unknown) => num(v, 0, Number.MAX_SAFE_INTEGER, 0)) : f.tiers,
+      log: Array.isArray(p.log) ? p.log.filter(isLog).slice(0, 300) : [],
     };
     const caught = gain(d, 0).p;
     d.level = caught.level; d.depth = caught.depth;

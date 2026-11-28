@@ -49,7 +49,7 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   // the slow reveal: one badge at a time, with the digits that earned it lit
   const nowName = () => document.querySelector('#now .nm')?.textContent;
   const litReels = () => [...document.querySelectorAll('.reel')].flatMap((r, i) => r.classList.contains('lit') ? [i] : []);
-  const watchReveal = () => p.evaluate(() => {
+  const watchReveal = (q = p) => q.evaluate(() => {
     window.__now = [];
     new MutationObserver(() => {
       const el = document.getElementById('now'), t = el ? (el.querySelector('.nm')?.textContent || 'outranked') : null;
@@ -204,7 +204,9 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   expect(await dp.evaluate(() => MF.descent.mode) === 'descent' && await reelCount(dp) === 1, 'Descent starts with one reel');
   const lv0 = await lvlText(dp);
   expect(lv0 === `Lv 1 · Depth 1 · 0 / ${(await dp.evaluate(() => MF.descent.levels[0].req)).toLocaleString('en-US')} EP`, `level bar reads "${lv0}"`);
-  expect(!(await dp.$('[data-open=log]')) && !(await dp.$('[data-open=levels]')) && await dp.$('[data-open=codex]'), 'Descent dock: no Log, Sets or Check; no Level table without #dev');
+  expect(await dp.$('[data-open=log]') && await dp.$('[data-open=sets]') && !(await dp.$('[data-open=check]')) && !(await dp.$('[data-open=levels]')) && await dp.$('[data-open=codex]'), 'Descent dock: Log and Sets, no Check; no Level table without #dev');
+  const sub0 = await dp.textContent('#lvlSub');
+  expect(/^~\d+ rolls to Lv 2 · reel 2 in 5 levels: \+37 badges$/.test(sub0), `level teaser reads "${sub0}"`);
   await dp.screenshot({ path: `${OUT}/d1-idle.png` });
   await dp.click('[data-speed=fast]');
   await dp.keyboard.press('Space'); await dp.waitForTimeout(250);
@@ -214,27 +216,38 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   const r1 = await dp.evaluate(n => MF.descent.scoreAt(n, 1), d1.n);
   expect(d1.d.rolls === 1 && d1.d.xp === r1.total && d1.ep.startsWith(r1.total.toLocaleString('en-US')) && d1.classic === 0, `a Descent roll at depth 1 (${d1.n}: ${r1.total} EP) adds XP, not Classic rolls`);
   expect((await lvlText(dp)).includes(`${r1.total.toLocaleString('en-US')} / `), 'the level bar fills with the roll\'s EP');
+  await dp.click('[data-open=log]'); await dp.waitForTimeout(200);
+  expect(await dp.evaluate(n => document.querySelectorAll('#dLog tbody tr').length === 1 && document.querySelector('#dLog tbody tr').dataset.n === String(n), d1.n) && await dp.isVisible('#hist'), 'Descent Log lists the roll, and the hist strip shows');
+  await dp.keyboard.press('Escape');
   // highlights line up with the unpadded string: 42 at depth 3 shows as 042, and the 4 is reel 1
   await dp.evaluate(() => MF.descent.jump(11)); await dp.waitForTimeout(100);
   expect(await reelCount(dp) === 3, 'level 11 is depth 3 with three reels');
   await dp.click('[data-speed=show]');
+  await watchReveal(dp);
   await dp.evaluate(() => { MF.play(42); });
   await dp.waitForFunction(n => document.querySelector('#now .nm')?.textContent === n, 'Beryllium (4)', { timeout: 20000 });
   const hl = await dp.evaluate(() => ({ lit: [...document.querySelectorAll('.reel')].flatMap((r, i) => r.classList.contains('lit') ? [i] : []), off: document.querySelector('.reel').classList.contains('off'), ep: document.querySelector('#now .now-ep').textContent }));
   const be = await dp.evaluate(() => MF.descent.scoreAt(42, 3).paid.find(b => b.name === 'Beryllium (4)').ep);
   expect(hl.lit.join() === '1' && hl.off && hl.ep === `+${be.toLocaleString('en-US')}`, `depth 3: 042 lights reel ${hl.lit} for Beryllium (4) at its depth-3 EP (${hl.ep}), leading zero dimmed`);
-  await dp.keyboard.press('Space'); await settle(dp);
+  await settle(dp);
+  const dgaps = await dp.evaluate(() => {
+    const tier = Object.fromEntries(MF.descent.scoreAt(42, 3).paid.map(b => [b.name, b.tier]));
+    return window.__now.slice(0, -1).map(([nm, t], i) => [nm, tier[nm], Math.round(window.__now[i + 1][1] - t)]).filter(([nm]) => nm in tier).map(([, k, g]) => [k, g]);
+  });
+  expect(dgaps.length > 3 && dgaps.every(([t, g]) => t === 0 ? g < 400 : g > 900), `Descent reveal: Common badges flash by, rarer ones hold (${dgaps.map(([t, g]) => t + ':' + g).join(', ')})`);
   // digit-up: one EP short of level 6, then any roll adds the second reel
   await dp.evaluate(() => MF.descent.jump(5, MF.descent.levels[4].req - 1)); await dp.waitForTimeout(100);
   await dp.evaluate(() => { window.__flash = []; new MutationObserver(() => { const z = document.getElementById('zoneFlash'); if (z.classList.contains('go')) window.__flash.push(z.textContent); }).observe(document.getElementById('zoneFlash'), { attributes: true }); });
   await dp.evaluate(() => { MF.play(3); });
   await dp.waitForSelector('.reel.enter', { timeout: 20000 });
+  const upToast = await dp.evaluate(() => [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('+37 badges opened')));
   await dp.waitForTimeout(400);
   await dp.screenshot({ path: `${OUT}/d3-digit-up.png` });
   await settle(dp);
   const up = await dp.evaluate(() => ({ s: MF.descent.state, flash: window.__flash, reels: document.querySelectorAll('.reel').length }));
   expect(up.s.depth === 2 && up.s.level === 6 && up.reels === 2, `digit-up: level 6, depth 2, two reels (${up.s.level}/${up.s.depth}/${up.reels})`);
   expect(up.flash.includes('Sunlight Zone'), `digit-up flashes the new zone (${up.flash.join(', ')})`);
+  expect(upToast, 'digit-up toast says how many badges the reel opened');
   expect((await lvlText(dp)).startsWith('Lv 6 · Depth 2 · '), 'the bar moves on to level 6');
   // codex at depth 2
   await dp.click('[data-open=codex]'); await dp.waitForTimeout(300);

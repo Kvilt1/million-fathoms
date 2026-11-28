@@ -7,14 +7,14 @@ import {
   type Badge, type Result,
 } from './score';
 import { load, save as persist, fresh, type SaveState, type Speed } from './save';
-import { SETS, setDone } from './sets';
+import { SETS, setDone, completeSets } from './sets';
 import { createSound } from '../engine/sound';
 import { createScene, type Scene } from '../engine/scene';
 import { createFX, type FX } from '../engine/fx';
 import { createReels, type Reels } from '../engine/reels';
-import { REELS, TENSE, REVEAL, DESCENT, badgeMs, type RunSpeed } from './timing';
+import { REELS, TENSE, REVEAL, DREVEAL, DESCENT, badgeMs, descentBadgeMs, type RunSpeed } from './timing';
 import { highlight, type HLStyle } from './highlights';
-import { scoreAt, tierAt, rollAt, reelsAt, sizeAt, FLOORS, type DResult } from '../descent/score';
+import { scoreAt, tierAt, rollAt, reelsAt, sizeAt, opensAt, FLOORS, type DResult } from '../descent/score';
 import { TABLE, gain, bar, maxed, leadU, type LevelEvent, type Progress } from '../descent/levels';
 import { loadDescent, saveDescent, saveDescentNow, freshDescent, loadMode, saveMode, type DescentSave, type Mode } from '../descent/save';
 
@@ -30,10 +30,10 @@ export const DEV = import.meta.env.DEV || /(^|[#&])dev(&|$)/.test(location.hash)
 /* ---------- View state for React ---------- */
 export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'how' | 'settings' | 'levels';
 export type { Mode };
-/** Drawer tabs per mode. Log, Sets and Check are Classic's; Descent adds the dev Level table. */
 /** The key that opens each drawer tab, shown on the dock's key caps. */
 export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', how: 'H', settings: 'O', levels: 'V' };
-export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['codex', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
+/** Drawer tabs per mode. Check is Classic's; Descent adds the dev Level table. */
+export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
 export type MetaView = { text: string } | { zone: string; fm: number; pct: number; depth?: number };
 export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string }
 /** The badge being revealed right now, or the closing outranked line. */
@@ -43,6 +43,7 @@ export type FinishView = { r: Result };
 export interface LevelView { level: number; depth: number; have: number; need: number; maxed: boolean; snap: boolean }
 export interface View {
   mode: Mode; lvl: LevelView; gain: { key: number; ep: number } | null;
+  /** Descent: the depth the reels are showing, which a replay of an older roll can change */ reelDepth: number;
   haulTitle: string; haulCount: string;
   haul: null | { rows: HaulRow[]; outranked: Badge[] };
   stamp: { text: string; mythic: boolean; hit: number };
@@ -53,7 +54,7 @@ export interface View {
   live: string;
 }
 export const V: View = {
-  mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null,
+  mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',
@@ -134,13 +135,13 @@ function showFinal(r: Result) {
 /* Commit a roll to the save, returning what was new. */
 function record(r: Result) {
   S.rolls++; S.life += r.total; S.tiers[r.tier]++;
-  const firstTier = S.tiers[r.tier] === 1, fresh = new Set<string>(), before = new Set(SETS.filter(s => setDone(S, s) === s.members.length).map(s => s.name));
+  const firstTier = S.tiers[r.tier] === 1, fresh = new Set<string>(), before = completeSets(S.badges);
   for (const b of r.earned) { if (!S.badges[b.name]) fresh.add(b.name); S.badges[b.name] = (S.badges[b.name] || 0) + 1; }
   const best = !S.best || r.total > S.best.total;
   if (best) S.best = { n: r.n, total: r.total, tier: r.tier };
   S.log.unshift({ n: r.n, t: r.total, k: r.tier, f: fresh.size });
   if (S.log.length > 300) S.log.length = 300;
-  const doneSets = SETS.filter(s => setDone(S, s) === s.members.length && !before.has(s.name));
+  const doneSets = SETS.filter(s => setDone(S.badges, s) === s.members.length && !before.has(s.name));
   save();
   return { fresh, best, firstTier, doneSets };
 }
@@ -177,10 +178,11 @@ function mythicCard(r: Result) {
 export function closeFinish() { V.finish = null; Sound.music?.cue({ type: 'finish', open: false }); emit(); const f = finishDone; finishDone = null; f?.(); }
 
 /* ---------- The roll ---------- */
-export async function play(n: number, { preview = false } = {}) {
+export async function play(n: number, { preview = false, depth = 0 } = {}) {
   if (G.busy) return;
   G.busy = true; G.skip = false; G.preview = preview; Sound.init();
-  const desc = V.mode === 'descent', d = D.depth;
+  const desc = V.mode === 'descent', d = desc && preview && depth ? depth : D.depth;
+  if (desc && Reel.count() !== reelsAt(d)) { Reel.setCount(reelsAt(d)); V.reelDepth = d; }
   const speed: RunSpeed = document.hidden ? 'instant' : S.opts.speed, cfg = REELS[speed], r = desc ? scoreAt(n, d) : scoreRoll(n);
   // Descent: the lead hangs inside the depth's zone, sunk by level progress after this roll's EP.
   const top = desc ? d - 1 : 0, rules = desc ? descentRules(d, D.xp, preview) : classicRules(preview);
@@ -230,13 +232,18 @@ export async function play(n: number, { preview = false } = {}) {
 /* The slow reveal: one badge at a time, cheapest first, each lighting the digits that earned it and
    adding its EP to the running total. Outranked badges get one dimmed line at the end. Skip ends it. */
 let nowKey = 0;
-/** What differs between modes during the reveal: tiers, where the lead sinks, what counts as new, the tier-up flash. */
-interface RevealRules { tierOf: (total: number) => number; zoneOf: (total: number) => number; isNew: (b: Badge) => boolean; flash: (t: number) => void }
-const classicRules = (preview: boolean): RevealRules => ({ tierOf, zoneOf, isNew: b => !preview && !S.badges[b.name], flash: flashZone });
+/** What differs between modes during the reveal: tiers, where the lead sinks, what counts as new, the tier-up
+    flash, and how long each badge holds and counts up (by badge rarity). */
+interface RevealRules {
+  tierOf: (total: number) => number; zoneOf: (total: number) => number; isNew: (b: Badge) => boolean; flash: (t: number) => void;
+  hold: (speed: 'show' | 'fast', tier: number) => number; count: (speed: 'show' | 'fast', tier: number) => number;
+}
+const classicRules = (preview: boolean): RevealRules => ({ tierOf, zoneOf, isNew: b => !preview && !S.badges[b.name], flash: flashZone, hold: badgeMs, count: s => REVEAL[s].count });
 /** Descent: the lead sinks through the depth's zone as the running total adds to XP; tier-ups flash the tier, since zones are depths here. */
 const descentRules = (d: number, xp: number, preview: boolean): RevealRules => ({
   tierOf: t => tierAt(t, d), zoneOf: t => leadU(xp + (preview ? 0 : t), d),
   isNew: b => !preview && !D.badges[b.name], flash: t => flashText(TIERS[t].name, TIERS[t].color),
+  hold: descentBadgeMs, count: (s, tier) => DREVEAL[s].count[tier],
 });
 async function reveal(r: Result, speed: 'show' | 'fast', preview: boolean, rules = classicRules(preview)) {
   const R = REVEAL[speed], show = speed === 'show', order = r.paid.slice().sort((a, b) => a.ep - b.ep);
@@ -251,7 +258,7 @@ async function reveal(r: Result, speed: 'show' | 'fast', preview: boolean, rules
     const at = Reel.highlight(r.n, hl, color);
     if (show) Sound.ping(i, b.tier, rules.zoneOf(running)); else if (i % 2 === 0) Sound.blip(b.tier);
     Scene.sink(rules.zoneOf(running), show ? 4 + b.tier : 12);
-    tweenEP(running, R.count);
+    tweenEP(running, rules.count(speed, b.tier));
     const t = rules.tierOf(running);
     if (t > tierNow) {
       tierNow = t; setTier(TIERS[t].color); Reel.tint(TIERS[t].color); Scene.tierNow = t;
@@ -259,7 +266,7 @@ async function reveal(r: Result, speed: 'show' | 'fast', preview: boolean, rules
     }
     if (show && b.tier >= 2) { FXs.burst(at.x, at.y, color, 8 + b.tier * 6, 2 + b.tier); shake(b.tier * 1.1, 200); }
     i++;
-    await wait(badgeMs(speed, b.tier));
+    await wait(rules.hold(speed, b.tier));
   }
   if (r.outranked.length && !G.skip) {
     Reel.highlight(r.n, null); V.now = { key: ++nowKey, outranked: r.outranked }; emit();
@@ -279,16 +286,19 @@ export function rollNext() {
 /* ---------- Descent ---------- */
 const AMBER = '#ffd277', gold = () => TIERS[6].color;
 function recordDescent(r: DResult) {
-  D.rolls++;
-  const fresh = new Set<string>();
+  D.rolls++; D.life += r.total; D.tiers[r.tier]++;
+  const fresh = new Set<string>(), setsBefore = completeSets(D.badges);
   for (const b of r.earned) { if (!D.badges[b.name]) fresh.add(b.name); D.badges[b.name] = (D.badges[b.name] || 0) + 1; }
+  D.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size });
+  if (D.log.length > 300) D.log.length = 300;
+  const doneSets = SETS.filter(s => setDone(D.badges, s) === s.members.length && !setsBefore.has(s.name));
   const k = String(r.d), had = !!D.best[k], best = !had || r.total > D.best[k].total;
   if (best) D.best[k] = { n: r.n, total: r.total, tier: r.tier };
   D.last = { n: r.n, d: r.d };
   const before: Progress = { level: D.level, depth: D.depth, xp: D.xp }, g = gain(before, r.total);
   D.level = g.p.level; D.depth = g.p.depth; D.xp = g.p.xp;
   saveD();
-  return { fresh, best: best && had, before, events: g.events, ep: r.total };
+  return { fresh, best: best && had, before, events: g.events, ep: r.total, doneSets };
 }
 type DInfo = ReturnType<typeof recordDescent>;
 function showLvl(p: Progress, snap: boolean) { V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p), snap }; }
@@ -305,15 +315,17 @@ async function finishDescent(r: DResult, speed: RunSpeed, preview: boolean) {
   if (info) await climb(info, speed);
   G.busy = false; V.rollLabel = 'Roll';
   emit();
+  if (r.tier === 6 && !instant && !preview) await mythicCard(r);
 }
 function notifyDescent(r: DResult, info: DInfo) {
   const rares = [...info.fresh].map(n => r.earned.find(b => b.name === n)!).filter(b => b.tier >= 2).sort((a, b) => b.ep - a.ep);
   if (rares.length) { toast(`New ${BADGE_TIERS[rares[0].tier]} badge: ${rares[0].name}`); Sound.fresh(); }
   else if (info.fresh.size >= 1) { toast(info.fresh.size === 1 ? `New badge: ${[...info.fresh][0]}` : `${info.fresh.size} new badges`); Sound.fresh(); }
   if (info.best) toast(`New best at depth ${r.d}: ${fmt(r.total)} EP`);
+  info.doneSets.forEach(s => { toast(`Set complete: ${s.name}`); Sound.fanfareSet(); });
   for (const e of info.events) {
-    if (e.type === 'digit') toast(`Reel ${e.depth} added: ${TIERS[e.depth - 1].zone}`);
-    if (e.type === 'max') toast('Level 30: the deepest Descent goes for now');
+    if (e.type === 'digit') toast(`Reel ${e.depth} added: ${TIERS[e.depth - 1].zone}. +${opensAt(e.depth)} badges opened`);
+    if (e.type === 'max') toast('Level 30. Resurface is coming: trade this dive for Pressure and dive again faster');
   }
 }
 /** The roll's EP climbs into the level bar, then each level-up plays in turn. Skip, or a hidden tab, jumps to the end. */
@@ -335,6 +347,7 @@ async function climb(info: DInfo, speed: RunSpeed) {
     }
   }
   if (Reel.count() !== reelsAt(D.depth)) { Reel.setCount(reelsAt(D.depth)); Reel.setNow(G.lastResult?.n ?? 0); }
+  V.reelDepth = D.depth;
   V.gain = null; showLvl(D, !T || G.skip); emit();
 }
 async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
@@ -345,7 +358,7 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
     await wait(T.level);
   } else if (e.type === 'digit') {
     const t = TIERS[e.depth - 1];
-    Reel.setCount(reelsAt(e.depth), true); Reel.setNow(G.lastResult?.n ?? 0);
+    Reel.setCount(reelsAt(e.depth), true); Reel.setNow(G.lastResult?.n ?? 0); V.reelDepth = e.depth;
     setTier(t.color); Reel.tint(t.color);
     flashText(t.zone, t.color, true); bump('lvl');
     Sound.plunge(); Sound.sonar(e.depth - .5, Math.min(6, e.depth + 1)); Sound.stinger(Math.min(5, e.depth));
@@ -378,7 +391,7 @@ function rest() {
     }
     return;
   }
-  Reel.setCount(reelsAt(D.depth)); refreshStats(); showLvl(D, true);
+  Reel.setCount(reelsAt(D.depth)); V.reelDepth = D.depth; refreshStats(); showLvl(D, true);
   if (D.last) {
     const r = scoreAt(D.last.n, D.last.d);
     r.u = leadU(D.xp, D.depth); r.fm = Math.round(fathoms(r.u));
@@ -417,7 +430,8 @@ export function openDrawer(tab: Tab) { V.drawer = { ...V.drawer, open: true, tab
 export function closeDrawer() { V.drawer = { ...V.drawer, open: false }; Sound.ui(); Sound.music?.cue({ type: 'drawer', open: false }); emit(); }
 export function setTab(tab: Tab, checkN?: number) { V.drawer = { ...V.drawer, tab, checkN: checkN ?? V.drawer.checkN }; emit(); }
 export function setCheck(n: number | null) { V.drawer = { ...V.drawer, checkN: n }; emit(); }
-export function watch(n: number) { closeDrawer(); setTimeout(() => play(n, { preview: true }), 120); }
+/** Replay a roll without recording it. In Descent, `depth` picks the depth it was rolled at. */
+export function watch(n: number, depth = 0) { closeDrawer(); setTimeout(() => play(n, { preview: true, depth }), 120); }
 export function setSpeed(v: Speed) { S.opts.speed = v; save(); emit(); }
 export function toggleSound() { Sound.init(); S.opts.sound = !S.opts.sound; Sound.setVolume(); save(); emit(); }
 export function setOpt<K extends 'sound' | 'vol' | 'ambient' | 'musicVol' | 'effects'>(k: K, v: SaveState['opts'][K]) {
