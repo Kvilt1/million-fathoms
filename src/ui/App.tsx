@@ -7,13 +7,17 @@ import {
 import type { Speed } from '../game/save';
 import { LEVELS } from '../descent/levels';
 import { sizeAt } from '../descent/score';
+import { speedsOf, fmtS } from '../descent/economy';
+import type { DSpeed } from '../game/timing';
 import { Row, Outranked, Ladder, Now, LevelBar, DepthLadder, Box, Logo, Clock, Hist } from './parts';
+import { DHud, XpLine } from './descent/Hud';
 import { Drawer } from './Drawer';
 import { Finish } from './Finish';
 
 const SPEEDS: [Speed, string][] = [['show', 'Normal'], ['fast', 'Fast']];
+const DSPEEDS: [DSpeed, string, string][] = [['show', 'Normal', ''], ['fast', 'Fast', 'w5'], ['turbo', 'Turbo', 'w10']];
 const MODES: [Mode, string][] = [['classic', 'Classic'], ['descent', 'Descent']];
-const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', how: 'How', settings: 'Settings', levels: 'Levels' };
+const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', how: 'How', settings: 'Settings', levels: 'Levels' };
 
 export function App() {
   const { V, S, D } = useGame();
@@ -21,7 +25,8 @@ export function App() {
   useEffect(() => { start({ scene: scene.current!, fx: fx.current!, reels: reels.current! }); }, []);
 
   const desc = V.mode === 'descent';
-  const found = Object.keys(desc ? D.badges : S.badges).length;
+  const found = Object.keys(desc ? D.meta.badges : S.badges).length;
+  const unlocked = speedsOf(D);
   const ui = (f: () => void) => () => { Sound.init(); Sound.ui(); f(); };
   const m = V.meta;
 
@@ -38,8 +43,8 @@ export function App() {
             ? <div className="stats">
               <div className="stat" id="dDepth"><b>{V.lvl.depth}/6</b><span>Reels</span></div>
               <div className="stat" id="dLevel"><b>{V.lvl.level}/{LEVELS}</b><span>Level</span></div>
-              <div className="stat opt" id="dXp"><b>{compact(D.xp)}</b><span>XP</span></div>
-              <div className="stat opt" id="dRolls"><b>{fmt(D.rolls)}</b><span>Rolls</span></div>
+              <div className="stat opt" id="dXp"><b>{compact(D.run.xp)}</b><span>XP</span></div>
+              <div className="stat opt" id="dRolls"><b>{fmt(D.meta.rolls)}</b><span>Rolls</span></div>
               <div className="stat" id="sBadges"><b>{found}/233</b><span>Badges</span></div>
             </div>
             : <div className="stats">
@@ -63,6 +68,7 @@ export function App() {
             <Box title="ep" />
             <div className="ep" id="ep" />
             <div className="tierbar" id="tierbar" aria-hidden="true" />
+            {desc && <XpLine />}
             {V.now ? <Now key={V.now.key} now={V.now} /> : <>
               <div key={V.stamp.hit} className={'stamp' + (V.stamp.mythic ? ' t6' : '') + (V.stamp.hit ? ' hit' : '')} id="stamp">{V.stamp.text}</div>
               <div className="meta" id="meta">
@@ -75,12 +81,17 @@ export function App() {
           <div className="controls">
             <button className={G.busy ? 'roll busy' : 'roll'} id="btnRoll" onClick={() => { Sound.init(); rollNext(); }}><span id="rollLabel">{V.rollLabel}</span><kbd>space</kbd></button>
             <div className="tools">
-              <div className="seg" role="group" aria-label="Speed">
-                {SPEEDS.map(([k, l]) => <button key={k} data-speed={k} aria-pressed={S.opts.speed === k} onClick={ui(() => setSpeed(k))}>{l}</button>)}
-              </div>
-              <Hist log={desc ? D.log : S.log} />
+              {desc
+                ? <div className="seg" role="group" aria-label="Speed">
+                  {DSPEEDS.map(([k, l, lock]) => <button key={k} data-speed={k} aria-pressed={D.opts.speed === k} className={unlocked.includes(k) ? '' : 'locked'} title={unlocked.includes(k) ? '' : `Unlocks at Winch level ${lock.slice(1)}`} onClick={ui(() => setSpeed(k))}>{l}{!unlocked.includes(k) && <small> [{lock}]</small>}</button>)}
+                </div>
+                : <div className="seg" role="group" aria-label="Speed">
+                  {SPEEDS.map(([k, l]) => <button key={k} data-speed={k} aria-pressed={S.opts.speed === k} onClick={ui(() => setSpeed(k))}>{l}</button>)}
+                </div>}
+              <Hist log={desc ? D.meta.log : S.log} />
             </div>
           </div>
+          {desc && <DHud />}
         </section>
 
         <section className="haul" aria-label="Badges on this roll">
@@ -102,7 +113,8 @@ export function App() {
               <kbd aria-hidden="true">{HOTKEY[k]}</kbd>
               <span className="lb">{DOCK[k]}</span>
               {k === 'codex' && <em id="dockBadges">{found}/233</em>}
-              {k === 'sets' && <em id="dockSets">{setsComplete(desc ? D.badges : S.badges)}/16</em>}
+              {k === 'sets' && <em id="dockSets">{setsComplete(desc ? D.meta.badges : S.badges)}/16</em>}
+              {k === 'winch' && <em id="dockSalv">{fmtS(V.dh.salvage)}</em>}
               {k === 'check' && <span className="lg"> a number</span>}
               {k === 'how' && <span className="lg"> it scores</span>}
             </button>

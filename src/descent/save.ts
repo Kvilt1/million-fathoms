@@ -1,54 +1,104 @@
 /* Descent progress, under its own key so it never touches Classic's save. The chosen mode has a key of
-   its own too, so switching modes doesn't change Classic's save either. */
+   its own too, so switching modes doesn't change Classic's save either.
+   Descent 2.0 saves under v2. A v1 save (Descent before 2.0) is read once and converted: its badges,
+   best rolls and stats carry over, and its XP becomes starting Pressure. The v1 key is never deleted. */
 import { LEVELS, depthOf, gain } from './levels';
+import { PACING } from './pacing';
+import { freshSave, type DSave, type DLog, type DBest } from './state';
 
-export const DESCENT_KEY = 'million-fathoms-descent-v1';
+export const DESCENT_KEY = 'million-fathoms-descent-v2';
+export const V1_KEY = 'million-fathoms-descent-v1';
 export const MODE_KEY = 'million-fathoms-mode';
 export type Mode = 'classic' | 'descent';
-export interface DBest { n: number; total: number; tier: number }
-/** One logged roll: number, depth, EP, tier, new badges. */
-export interface DLog { n: number; d: number; t: number; k: number; f: number }
-export interface DescentSave {
-  v: 1;
-  depth: number; level: number; /** lifetime Descent EP */ xp: number; rolls: number;
-  /** best roll at each depth, keyed '1' to '6' */ best: Record<string, DBest>;
-  /** badges found in Descent and how often, for the codex */ badges: Record<string, number>;
-  /** the last roll, to show again on load */ last: { n: number; d: number } | null;
-  /** lifetime Descent EP, rolls per tier, and the latest 300 rolls, newest first */ life: number; tiers: number[]; log: DLog[];
-}
-export const freshDescent = (): DescentSave => ({ v: 1, depth: 1, level: 1, xp: 0, rolls: 0, best: {}, badges: {}, last: null, life: 0, tiers: [0, 0, 0, 0, 0, 0, 0], log: [] });
-const isLog = (l: unknown): l is DLog => !!l && typeof l === 'object' && ['n', 'd', 't', 'k', 'f'].every(k => typeof (l as Record<string, unknown>)[k] === 'number');
+export type { DSave };
 
-const num = (v: unknown, lo: number, hi: number, dflt: number) => typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.floor(v))) : dflt;
-/** Read a stored save, repairing anything out of range. A level the XP has already passed is caught up
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** Copy `raw` onto a fresh value of the same shape, keeping only values of the right type. Numbers must be
+    finite and not negative; a fixed-length number array must keep its length; an empty object or array
+    in the fresh value takes the raw one as is, for the field checks below to filter. */
+function merge<T>(fresh: T, raw: unknown): T {
+  if (typeof fresh === 'number') return (typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, raw) : fresh) as T;
+  if (typeof fresh === 'string' || typeof fresh === 'boolean') return (typeof raw === typeof fresh ? raw : fresh) as T;
+  if (Array.isArray(fresh)) {
+    if (!Array.isArray(raw)) return fresh;
+    if (!fresh.length) return raw as T;
+    return (raw.length === fresh.length && raw.every(v => typeof v === typeof fresh[0]) ? raw.map((v, i) => merge(fresh[i], v)) : fresh) as T;
+  }
+  if (fresh === null) return (raw ?? null) as T;
+  if (isObj(fresh)) {
+    if (!isObj(raw)) return fresh;
+    const keys = Object.keys(fresh);
+    if (!keys.length) return { ...raw } as T;
+    const out: Record<string, unknown> = {};
+    for (const k of keys) out[k] = merge((fresh as Record<string, unknown>)[k], raw[k]);
+    return out as T;
+  }
+  return fresh;
+}
+const isLog = (l: unknown): l is DLog => isObj(l) && ['n', 'd', 't', 'k', 'f'].every(k => typeof l[k] === 'number');
+const isBest = (b: unknown): b is DBest => isObj(b) && ['n', 'total', 'tier'].every(k => typeof b[k] === 'number');
+const isLast = (l: unknown): l is { n: number; d: number } => isObj(l) && typeof l.n === 'number' && typeof l.d === 'number';
+
+/** Read a stored v2 save, repairing anything out of range. A level the XP has already passed is caught up
     silently; a stored level is never lowered, even if the pacing was retuned since. */
-export function parseDescent(raw: string | null): DescentSave {
-  const f = freshDescent();
+export function parseDescent(raw: string | null): DSave {
+  const f = freshSave();
   if (!raw) return f;
   try {
     const p = JSON.parse(raw);
-    if (!p || typeof p !== 'object') return f;
-    const level = num(p.level, 1, LEVELS, 1), xp = num(p.xp, 0, Number.MAX_SAFE_INTEGER, 0);
-    const d: DescentSave = {
-      v: 1, depth: depthOf(level), level, xp, rolls: num(p.rolls, 0, Number.MAX_SAFE_INTEGER, 0),
-      best: p.best && typeof p.best === 'object' ? p.best : {},
-      badges: p.badges && typeof p.badges === 'object' ? p.badges : {},
-      last: p.last && typeof p.last.n === 'number' && typeof p.last.d === 'number' ? { n: p.last.n, d: p.last.d } : null,
-      life: num(p.life, 0, Number.MAX_SAFE_INTEGER, xp),
-      tiers: Array.isArray(p.tiers) && p.tiers.length === 7 ? p.tiers.map((v: unknown) => num(v, 0, Number.MAX_SAFE_INTEGER, 0)) : f.tiers,
-      log: Array.isArray(p.log) ? p.log.filter(isLog).slice(0, 300) : [],
-    };
-    const caught = gain(d, 0).p;
-    d.level = caught.level; d.depth = caught.depth;
-    return d;
+    if (!isObj(p)) return f;
+    const s = merge(f, p);
+    s.v = 2;
+    const r = s.run, m = s.meta;
+    r.level = Math.min(LEVELS, Math.max(1, Math.floor(r.level))); r.depth = depthOf(r.level);
+    r.xp = Math.floor(r.xp); r.rolls = Math.floor(r.rolls);
+    for (const k of Object.keys(r.shop) as (keyof typeof r.shop)[]) r.shop[k] = Math.min(PACING.shop[k].max, Math.floor(r.shop[k]));
+    m.log = m.log.filter(isLog).slice(0, 300).map(l => ({ ...l, x: typeof l.x === 'number' ? l.x : l.t }));
+    m.best = Object.fromEntries(Object.entries(m.best).filter(([k, b]) => /^[1-6]$/.test(k) && isBest(b)));
+    m.badges = Object.fromEntries(Object.entries(m.badges).filter(([, v]) => typeof v === 'number' && v > 0));
+    m.last = isLast(m.last) ? { n: m.last.n, d: m.last.d } : null;
+    m.pressure = Math.floor(m.pressure); m.pressureEarned = Math.max(m.pressure, Math.floor(m.pressureEarned));
+    if (!['show', 'fast', 'turbo'].includes(s.opts.speed)) s.opts.speed = 'show';
+    const caught = gain(r, 0).p;
+    r.level = caught.level; r.depth = caught.depth;
+    return s;
   } catch { return f; }
 }
-export const serializeDescent = (d: DescentSave) => JSON.stringify(d);
+export const serializeDescent = (d: DSave) => JSON.stringify(d);
+
+/** Pressure for some run XP: floor(cbrt(XP ÷ pressureDiv)). */
+export const pressureFor = (xp: number) => Math.floor(Math.cbrt(Math.max(0, xp) / PACING.pressureDiv) + 1e-9);
+/** Convert a Descent v1 save: a fresh dive, the old badges, bests and stats kept, and the old XP turned
+    into starting Pressure (at least 1 for anyone who rolled). Null if there's nothing worth converting. */
+export function migrateV1(raw: string | null): { save: DSave; pressure: number } | null {
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw);
+    if (!isObj(p) || typeof p.rolls !== 'number' || p.rolls <= 0) return null;
+    const s = parseDescent(JSON.stringify({ meta: {
+      rolls: p.rolls, life: typeof p.life === 'number' ? p.life : p.xp, tiers: p.tiers, log: p.log, best: p.best, badges: p.badges, last: p.last,
+    } }));
+    const pressure = Math.max(1, pressureFor(typeof p.xp === 'number' ? p.xp : 0));
+    s.meta.pressure = s.meta.pressureEarned = pressure;
+    return { save: s, pressure };
+  } catch { return null; }
+}
 
 const store = (): Storage | null => { try { return globalThis.localStorage ?? null; } catch { return null; } };
-export function loadDescent(): DescentSave { try { return parseDescent(store()?.getItem(DESCENT_KEY) ?? null); } catch { return freshDescent(); } }
-export function saveDescentNow(d: DescentSave) { try { store()?.setItem(DESCENT_KEY, serializeDescent(d)); } catch { /* storage unavailable */ } }
+/** Pressure granted by converting a v1 save on this load, so the game can say so once. */
+export let migrated = 0;
+export function loadDescent(): DSave {
+  migrated = 0;
+  try {
+    const st = store(), raw = st?.getItem(DESCENT_KEY) ?? null;
+    if (raw) return parseDescent(raw);
+    const m = migrateV1(st?.getItem(V1_KEY) ?? null);
+    if (m) { migrated = m.pressure; saveDescentNow(m.save); return m.save; }
+    return freshSave();
+  } catch { return freshSave(); }
+}
+export function saveDescentNow(d: DSave) { try { d.meta.seen = Date.now(); store()?.setItem(DESCENT_KEY, serializeDescent(d)); } catch { /* storage unavailable */ } }
 let timer: ReturnType<typeof setTimeout> | undefined;
-export function saveDescent(d: DescentSave) { clearTimeout(timer); timer = setTimeout(() => saveDescentNow(d), 250); }
+export function saveDescent(d: DSave) { clearTimeout(timer); timer = setTimeout(() => saveDescentNow(d), 250); }
 export function loadMode(): Mode { try { return store()?.getItem(MODE_KEY) === 'descent' ? 'descent' : 'classic'; } catch { return 'classic'; } }
 export function saveMode(m: Mode) { try { store()?.setItem(MODE_KEY, m); } catch { /* storage unavailable */ } }

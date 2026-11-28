@@ -1,0 +1,52 @@
+/* Descent's economy: Salvage, the Winch Room, Luck and unlocked speeds. Pure: reads and changes a DSave. */
+import { PACING } from './pacing';
+import { STATS } from './score';
+import { SHOP_IDS, type DSave, type DSpeed, type ShopId } from './state';
+
+const P = PACING;
+export const fmtS = (v: number) => Math.floor(v + 1e-9).toLocaleString('en-US');
+
+/** Salvage a roll pays before multipliers: ceil(sqrt(EP ÷ the depth's median)), at least 1. */
+export const salvageBase = (total: number, d: number) => Math.max(P.salvage.min, Math.ceil(Math.sqrt(Math.max(0, total) / STATS[d - 1].median) - 1e-9));
+/** The Salvage multiplier from Salvage Nets. */
+export const salvageMult = (s: DSave) => 1 + P.shop.nets.per * s.run.shop.nets;
+
+/* ---------- The Winch Room ---------- */
+export interface ShopItem { id: ShopId; name: string; what: string; now: (lvl: number) => string }
+export const SHOP: ShopItem[] = [
+  { id: 'ballast', name: 'Ballast Tanks', what: '+10% MULT a level', now: l => `+${Math.round(l * P.shop.ballast.per * 100)}% MULT` },
+  { id: 'nets', name: 'Salvage Nets', what: '+10% Salvage a level', now: l => `+${Math.round(l * P.shop.nets.per * 100)}% Salvage` },
+  { id: 'winch', name: 'Winch', what: `Reveal 10% faster a level. Level ${P.winch.fastAt} unlocks Fast, level ${P.winch.turboAt} Turbo`, now: l => l ? `reveal ×${winchFactorAt(l).toFixed(2)}` : 'full-length reveal' },
+  { id: 'sonar', name: 'Sonar', what: '+0.1 Luck a level: sound more numbers and keep the best', now: l => `Luck ${(P.luck.base + l * P.shop.sonar.per).toFixed(1)}` },
+];
+export const SHOP_BY_ID = Object.fromEntries(SHOP.map(i => [i.id, i])) as Record<ShopId, ShopItem>;
+/** Salvage for the next level of an upgrade, or Infinity at its maximum. */
+export function shopCost(id: ShopId, owned: number) {
+  const c = P.shop[id];
+  return owned >= c.max ? Infinity : Math.ceil(c.base * c.growth ** owned);
+}
+export const canBuy = (s: DSave, id: ShopId) => s.run.salvage + 1e-9 >= shopCost(id, s.run.shop[id]);
+export function buyShop(s: DSave, id: ShopId) {
+  if (!canBuy(s, id)) return false;
+  s.run.salvage = Math.max(0, s.run.salvage - shopCost(id, s.run.shop[id]));
+  s.run.shop[id]++;
+  return true;
+}
+/** The cheapest upgrade you can afford right now, for the pacing bot. */
+export const cheapestShop = (s: DSave) => SHOP_IDS.filter(id => canBuy(s, id)).sort((a, b) => shopCost(a, s.run.shop[a]) - shopCost(b, s.run.shop[b]))[0] ?? null;
+
+/* ---------- Luck, the Winch and speeds ---------- */
+export const luckOf = (s: DSave) => Math.min(P.luck.max, P.luck.base + P.shop.sonar.per * s.run.shop.sonar);
+export const winchFactorAt = (lvl: number) => P.shop.winch.per ** lvl;
+export const winchFactor = (s: DSave) => winchFactorAt(s.run.shop.winch);
+/** Speeds the Winch has unlocked, slowest first. */
+export function speedsOf(s: DSave): DSpeed[] {
+  const w = s.run.shop.winch;
+  return ['show', ...(w >= P.winch.fastAt ? ['fast' as const] : []), ...(w >= P.winch.turboAt ? ['turbo' as const] : [])];
+}
+/** The chosen speed if it's unlocked, else the fastest unlocked one below it. */
+export function speedOf(s: DSave): DSpeed {
+  const ok = speedsOf(s), order: DSpeed[] = ['show', 'fast', 'turbo'];
+  for (let i = order.indexOf(s.opts.speed); i >= 0; i--) if (ok.includes(order[i])) return order[i];
+  return 'show';
+}

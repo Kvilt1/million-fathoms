@@ -203,19 +203,34 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.click('[data-mode=descent]'); await dp.waitForTimeout(200);
   expect(await dp.evaluate(() => MF.descent.mode) === 'descent' && await reelCount(dp) === 1, 'Descent starts with one reel');
   const lv0 = await lvlText(dp);
-  expect(lv0 === `Lv 1 · Depth 1 · 0 / ${(await dp.evaluate(() => MF.descent.levels[0].req)).toLocaleString('en-US')} EP`, `level bar reads "${lv0}"`);
+  expect(lv0 === `Lv 1 · Depth 1 · 0 / ${(await dp.evaluate(() => MF.descent.levels[0].req)).toLocaleString('en-US')} XP`, `level bar reads "${lv0}"`);
   expect(await dp.$('[data-open=log]') && await dp.$('[data-open=sets]') && !(await dp.$('[data-open=check]')) && !(await dp.$('[data-open=levels]')) && await dp.$('[data-open=codex]'), 'Descent dock: Log and Sets, no Check; no Level table without #dev');
   const sub0 = await dp.textContent('#lvlSub');
   expect(/^~\d+ rolls to Lv 2 · reel 2 in 5 levels: \+37 badges$/.test(sub0), `level teaser reads "${sub0}"`);
   await dp.screenshot({ path: `${OUT}/d1-idle.png` });
+  // a fresh dive is Normal only: Fast and Turbo are Winch unlocks
+  await dp.click('[data-speed=fast]');
+  expect(await dp.evaluate(() => MF.descent.state.opts.speed === 'show' && document.querySelector('[data-speed=fast]').classList.contains('locked')), 'Fast is locked until the Winch reaches level 5');
+  // the Winch Room: Salvage buys upgrades
+  await dp.evaluate(() => MF.descent.give({ salvage: 100 }));
+  await dp.keyboard.press('w'); await dp.waitForTimeout(250);
+  const w0 = await dp.evaluate(() => ({ items: document.querySelectorAll('#shop .item').length, salv: MF.descent.state.run.salvage }));
+  await dp.click('[data-buy=ballast]'); await dp.waitForTimeout(80);
+  const w1 = await dp.evaluate(() => ({ lvl: MF.descent.state.run.shop.ballast, salv: MF.descent.state.run.salvage, mult: document.getElementById('hMult').textContent }));
+  await dp.screenshot({ path: `${OUT}/d1b-winch.png` });
+  expect(w0.items === 4 && w1.lvl === 1 && w1.salv === w0.salv - 15 && w1.mult === 'mult ×1.10', `Winch Room: Ballast Tanks costs 15 Salvage and lifts MULT (${w1.mult})`);
+  await dp.keyboard.press('Escape');
+  await dp.evaluate(() => MF.descent.give({ shop: { ballast: 0, winch: 10 } }));
   await dp.click('[data-speed=fast]');
   await dp.keyboard.press('Space'); await dp.waitForTimeout(250);
   await dp.screenshot({ path: `${OUT}/d2-climb.png` });
   await settle(dp);
-  const d1 = await dp.evaluate(() => ({ d: MF.descent.state, classic: MF.state.rolls, ep: document.getElementById('ep').textContent, n: +[...document.querySelectorAll('.reel .strip')].map(s => Math.round(-parseFloat(s.style.transform.split(',')[1]) / document.querySelector('.reel').offsetHeight) % 10).join('') }));
+  const d1 = await dp.evaluate(() => ({ d: MF.descent.state, classic: MF.state.rolls, ep: document.getElementById('ep').textContent, xpline: document.getElementById('xpline').textContent, n: +[...document.querySelectorAll('.reel .strip')].map(s => Math.round(-parseFloat(s.style.transform.split(',')[1]) / document.querySelector('.reel').offsetHeight) % 10).join('') }));
   const r1 = await dp.evaluate(n => MF.descent.scoreAt(n, 1), d1.n);
-  expect(d1.d.rolls === 1 && d1.d.xp === r1.total && d1.ep.startsWith(r1.total.toLocaleString('en-US')) && d1.classic === 0, `a Descent roll at depth 1 (${d1.n}: ${r1.total} EP) adds XP, not Classic rolls`);
-  expect((await lvlText(dp)).includes(`${r1.total.toLocaleString('en-US')} / `), 'the level bar fills with the roll\'s EP');
+  const t1 = r1.total.toLocaleString('en-US');
+  expect(d1.d.meta.rolls === 1 && d1.d.run.xp === r1.total && d1.ep.startsWith(t1) && d1.classic === 0, `a Descent roll at depth 1 (${d1.n}: ${r1.total} EP) adds XP, not Classic rolls`);
+  expect(d1.xpline === `paid ${t1} EP × 1.00 = ${t1} XP` && d1.d.run.salvage >= 1, `the XP line reads "${d1.xpline}" and the roll paid Salvage`);
+  expect((await lvlText(dp)).includes(`${t1} / `), 'the level bar fills with the roll\'s XP');
   await dp.click('[data-open=log]'); await dp.waitForTimeout(200);
   expect(await dp.evaluate(n => document.querySelectorAll('#dLog tbody tr').length === 1 && document.querySelector('#dLog tbody tr').dataset.n === String(n), d1.n) && await dp.isVisible('#hist'), 'Descent Log lists the roll, and the hist strip shows');
   await dp.keyboard.press('Escape');
@@ -234,7 +249,8 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
     const tier = Object.fromEntries(MF.descent.scoreAt(42, 3).paid.map(b => [b.name, b.tier]));
     return window.__now.slice(0, -1).map(([nm, t], i) => [nm, tier[nm], Math.round(window.__now[i + 1][1] - t)]).filter(([nm]) => nm in tier).map(([, k, g]) => [k, g]);
   });
-  expect(dgaps.length > 3 && dgaps.every(([t, g]) => t === 0 ? g < 400 : g > 900), `Descent reveal: Common badges flash by, rarer ones hold (${dgaps.map(([t, g]) => t + ':' + g).join(', ')})`);
+  const wf = await dp.evaluate(() => 0.9 ** MF.descent.state.run.shop.winch);
+  expect(dgaps.length > 3 && dgaps.every(([t, g]) => t === 0 ? g < 150 * wf + 120 : g > 900 * wf), `Descent reveal: Common badges flash by, rarer ones hold, all shortened by the Winch (×${wf.toFixed(2)}: ${dgaps.map(([t, g]) => t + ':' + g).join(', ')})`);
   // digit-up: one EP short of level 6, then any roll adds the second reel
   await dp.evaluate(() => MF.descent.jump(5, MF.descent.levels[4].req - 1)); await dp.waitForTimeout(100);
   await dp.evaluate(() => { window.__flash = []; new MutationObserver(() => { const z = document.getElementById('zoneFlash'); if (z.classList.contains('go')) window.__flash.push(z.textContent); }).observe(document.getElementById('zoneFlash'), { attributes: true }); });
@@ -244,7 +260,7 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.waitForTimeout(400);
   await dp.screenshot({ path: `${OUT}/d3-digit-up.png` });
   await settle(dp);
-  const up = await dp.evaluate(() => ({ s: MF.descent.state, flash: window.__flash, reels: document.querySelectorAll('.reel').length }));
+  const up = await dp.evaluate(() => ({ s: MF.descent.state.run, flash: window.__flash, reels: document.querySelectorAll('.reel').length }));
   expect(up.s.depth === 2 && up.s.level === 6 && up.reels === 2, `digit-up: level 6, depth 2, two reels (${up.s.level}/${up.s.depth}/${up.reels})`);
   expect(up.flash.includes('Sunlight Zone'), `digit-up flashes the new zone (${up.flash.join(', ')})`);
   expect(upToast, 'digit-up toast says how many badges the reel opened');
@@ -252,20 +268,20 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   // codex at depth 2
   await dp.click('[data-open=codex]'); await dp.waitForTimeout(300);
   const cx = await dp.evaluate(() => ({ cards: document.querySelectorAll('.card').length, deeper: document.querySelectorAll('.card.deeper').length, up: document.querySelectorAll('.trend.up').length, down: document.querySelectorAll('.trend.down').length, nw: document.querySelectorAll('.trend.new').length, head: document.getElementById('cDepth').textContent }));
-  const want2 = await dp.evaluate(() => 233 - [...new Set(Object.keys(MF.descent.state.badges))].length >= 0 && document.querySelector('[data-own=deeper]').textContent);
+  const want2 = await dp.evaluate(() => document.querySelector('[data-own=deeper]').textContent);
   await dp.screenshot({ path: `${OUT}/d4-codex.png` });
   expect(cx.cards === 233 && cx.deeper > 0 && cx.up + cx.down + cx.nw > 0 && cx.head.includes('depth 2') && want2 === `Deeper ${cx.deeper}`, `Descent codex: depth-2 values, ${cx.deeper} deeper, ${cx.up} up, ${cx.down} down, ${cx.nw} new`);
   await dp.keyboard.press('Escape');
   // progress survives a reload, in Descent mode
   await dp.waitForTimeout(400); await dp.reload(); await dp.waitForTimeout(700);
-  expect(await dp.evaluate(() => MF.descent.mode === 'descent' && MF.descent.state.depth === 2) && await reelCount(dp) === 2, 'Descent mode and depth survive a reload');
+  expect(await dp.evaluate(() => MF.descent.mode === 'descent' && MF.descent.state.run.depth === 2 && MF.descent.state.run.shop.winch === 10) && await reelCount(dp) === 2, 'Descent mode, depth and upgrades survive a reload');
   // Reset Descent asks first, then leaves Classic alone
   await dp.click('[data-open=settings]'); await dp.waitForTimeout(200);
-  await dp.click('#dReset'); expect(await dp.isVisible('#dWipe') && await dp.evaluate(() => MF.descent.state.depth === 2), 'Reset Descent asks before erasing');
+  await dp.click('#dReset'); expect(await dp.isVisible('#dWipe') && await dp.evaluate(() => MF.descent.state.run.depth === 2), 'Reset Descent asks before erasing');
   await dp.click('#dWipe'); await dp.waitForTimeout(150); await dp.keyboard.press('Escape');
   const wiped = await dp.evaluate(() => ({ d: MF.descent.state }));
   wiped.classic = await classicProgress(dp);
-  expect(wiped.d.level === 1 && wiped.d.xp === 0 && wiped.d.rolls === 0 && await reelCount(dp) === 1, 'Reset Descent: back to one reel at level 1');
+  expect(wiped.d.run.level === 1 && wiped.d.run.xp === 0 && wiped.d.meta.rolls === 0 && wiped.d.run.shop.winch === 0 && await reelCount(dp) === 1, 'Reset Descent: back to one reel at level 1');
   expect(wiped.classic === classicBefore && await dp.evaluate(() => { const c = JSON.parse(localStorage.getItem('million-fathoms-v1') || '{"rolls":0}'); return c.rolls === 0 && !c.log?.length; }), 'Descent rolls and Reset Descent leave Classic progress alone');
   await dp.click('[data-mode=classic]'); await dp.waitForTimeout(200);
   expect(await reelCount(dp) === 7 && await dp.isVisible('#sRolls') && !(await dp.$('#lvl')), 'switching back to Classic restores seven reels and Classic stats');
@@ -273,9 +289,9 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   const dev = await page({ viewport: { width: 1360, height: 820 } }, null, FILE + '#dev');
   await dev.click('[data-mode=descent]'); await dev.click('[data-open=levels]'); await dev.waitForTimeout(200);
   expect(await dev.evaluate(() => document.querySelectorAll('#lvLevels tbody tr').length === 30 && document.querySelectorAll('#lvDepths tbody tr').length === 6), '#dev: Level table lists 30 levels and 6 depths');
-  await dev.click('#lSim'); await dev.waitForFunction(() => document.querySelector('#lvLevels tbody tr td:nth-child(7)').textContent !== '', null, { timeout: 30000 });
+  await dev.click('#lSim'); await dev.waitForFunction(() => document.querySelector('#lvLevels tbody tr td:nth-child(7)').textContent !== '', null, { timeout: 60000 });
   await dev.screenshot({ path: `${OUT}/d5-levels.png`, fullPage: true });
-  expect(true, 'Level table simulates rolls per level');
+  expect(await dev.evaluate(() => document.querySelectorAll('#lvMiles tbody tr').length > 2), 'Level table runs the pacing bot and lists its milestones');
   // reduced motion: a digit-up has no shake and no slide
   const dr = await page({ viewport: { width: 1100, height: 760 }, reducedMotion: 'reduce' });
   await dr.click('[data-mode=descent]');

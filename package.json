@@ -12,7 +12,8 @@
     "test:glyphs": "tsx tests/glyphs_test.ts",
     "test:music": "tsx tests/music_test.ts",
     "data:descent": "tsx scripts/descent-data.ts",
-    "test:descent": "tsx tests/descent_test.ts"
+    "test:descent": "tsx tests/descent_test.ts",
+    "sim:descent": "tsx scripts/descent-bot.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

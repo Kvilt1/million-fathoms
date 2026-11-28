@@ -1,0 +1,53 @@
+/* The pacing bot: plays Descent through the real rules (sounding, settle, the shop) with a seeded
+   generator and a simple policy, and times every roll with the real reveal timings. It buys the cheapest
+   upgrade it can afford and always plays at the fastest unlocked speed. Pure, so it runs in tests, in
+   `npm run sim:descent` and in the dev Level table. */
+import { LEVELS } from './levels';
+import { reelsAt } from './score';
+import { freshSave, type DSave } from './state';
+import { buyShop, cheapestShop, speedOf, winchFactor } from './economy';
+import { chooseNumber, seededDice } from './sounding';
+import { settleRoll } from './settle';
+import { descentRollMs } from '../game/timing';
+
+export interface BotRun {
+  /** minutes into play when each milestone was first reached */ at: Record<string, number>;
+  /** minutes when each level was reached (index = level; level 1 is 0) */ levelAt: (number | null)[];
+  rolls: number; minutes: number; save: DSave;
+}
+export interface BotOpts { seed: number; /** stop after this much play */ minutes: number; /** or on reaching this level */ untilLevel?: number }
+
+export function runBot(o: BotOpts): BotRun {
+  const s = freshSave(), dice = seededDice(o.seed), at: Record<string, number> = {};
+  const levelAt: (number | null)[] = new Array(LEVELS + 1).fill(null); levelAt[1] = 0;
+  let ms = 0, dt = 0;
+  const mark = (k: string) => { if (at[k] === undefined) at[k] = ms / 60000; };
+  s.opts.speed = 'turbo';
+  while (ms < o.minutes * 60000) {
+    for (let id = cheapestShop(s); id; id = cheapestShop(s)) { buyShop(s, id); mark('first upgrade'); }
+    const speed = speedOf(s);
+    if (speed !== 'show') mark(speed === 'fast' ? 'Fast' : 'Turbo');
+    const wf = winchFactor(s), snd = chooseNumber(s, s.run.depth, dice), b = settleRoll(s, snd.r, { dt });
+    const rollMs = descentRollMs({ speed, reels: reelsAt(snd.r.d), tier: snd.r.tier, badges: snd.r.paid.map(x => x.tier), outranked: snd.r.outranked.length > 0, events: b.events.map(e => e.type), winch: wf });
+    ms += rollMs; dt = rollMs / 1000;
+    for (const e of b.events) {
+      if (e.type === 'max') { mark(`Lv ${LEVELS} full`); continue; }
+      levelAt[e.level] = ms / 60000;
+      if (e.type === 'digit') mark(`Reel ${e.depth}`);
+    }
+    if (o.untilLevel && s.run.level >= o.untilLevel) break;
+  }
+  if (!at['Fast']) delete at['Fast'];
+  return { at, levelAt, rolls: s.run.rolls, minutes: ms / 60000, save: s };
+}
+
+const median = (v: number[]) => { const a = v.slice().sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null; };
+/** Several seeded runs, summarised: the median minutes to each milestone and level, among runs that got there. */
+export function botReport(seeds: number[], minutes: number) {
+  const runs = seeds.map(seed => runBot({ seed, minutes }));
+  const keys = [...new Set(runs.flatMap(r => Object.keys(r.at)))].sort((a, b) => (median(runs.map(r => r.at[a]).filter(v => v !== undefined)) ?? 0) - (median(runs.map(r => r.at[b]).filter(v => v !== undefined)) ?? 0));
+  const milestones = keys.map(k => { const v = runs.map(r => r.at[k]).filter(x => x !== undefined); return { k, min: median(v)!, got: v.length }; });
+  const levels = Array.from({ length: LEVELS + 1 }, (_, l) => { const v = runs.map(r => r.levelAt[l]).filter((x): x is number => x !== null); return { min: median(v), got: v.length }; });
+  return { runs: runs.length, minutes, milestones, levels, rolls: median(runs.map(r => r.rolls))! };
+}
+export const fmtMin = (m: number | null) => m === null ? '-' : m < 1 ? `${Math.round(m * 60)} s` : m < 120 ? `${m.toFixed(1)} min` : `${(m / 60).toFixed(1)} h`;

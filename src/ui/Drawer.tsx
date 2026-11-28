@@ -2,14 +2,17 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ALL_BADGES, BADGE_TIERS, BY_NAME, TIERS, MAX_ROLL, ROLLS, fmt, pctText, randomRoll, scoreRoll } from '../game/score';
 import { SETS, setDone } from '../game/sets';
 import {
-  useGame, closeDrawer, setTab, setCheck, watch, setOpt, wipe, wipeDescent, tabsFor, Sound, type Tab,
+  useGame, closeDrawer, setTab, setCheck, watch, setOpt, wipe, tabsFor, Sound, type Tab,
 } from '../game/controller';
-import { BADGES_AT, STATS, FLOORS, firstDepth, trend, badgeAt, sampleTotal, sizeAt } from '../descent/score';
-import { TABLE, simulateRolls } from '../descent/levels';
+import { wipe as wipeDescent } from '../descent/flow';
+import { BADGES_AT, STATS, FLOORS, firstDepth, trend, badgeAt, sizeAt } from '../descent/score';
+import { TABLE } from '../descent/levels';
 import { PACING } from '../descent/pacing';
+import { botReport, fmtMin } from '../descent/bot';
 import { Box, Icon, Row, Outranked, cssVars } from './parts';
+import { PaneWinch } from './descent/WinchRoom';
 
-const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
+const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', winch: 'Winch Room', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
 
 export function Drawer() {
   const { V } = useGame();
@@ -39,6 +42,7 @@ export function Drawer() {
             tab === 'check' ? <PaneCheck /> :
             tab === 'how' ? <PaneHow /> :
             tab === 'levels' ? <PaneLevels /> :
+            tab === 'winch' ? <PaneWinch /> :
             <PaneSettings confirm={confirm} setConfirm={setConfirm} confirmD={confirmD} setConfirmD={setConfirmD} />
           )}
         </div>
@@ -50,12 +54,12 @@ export function Drawer() {
 function PaneLog() {
   const { S, D, V } = useGame();
   const desc = V.mode === 'descent';
-  const rolls = desc ? D.rolls : S.rolls, life = desc ? D.life : S.life, tiers = desc ? D.tiers : S.tiers, badges = desc ? D.badges : S.badges;
+  const M = D.meta, rolls = desc ? M.rolls : S.rolls, life = desc ? M.life : S.life, tiers = desc ? M.tiers : S.tiers, badges = desc ? M.badges : S.badges;
   if (!rolls) return <p className="empty">No rolls yet. Close this and press Roll, and every number you land will be listed here.</p>;
   const max = Math.max(...tiers, 1);
   const rarest = Object.keys(badges).map(n => BY_NAME.get(n)!).sort((a, b) => b.ep - a.ep)[0];
-  const deepest = desc ? Object.keys(D.best).map(Number).sort((a, b) => b - a)[0] : 0;
-  const top = desc ? D.best[deepest] : S.best!;
+  const deepest = desc ? Object.keys(M.best).map(Number).sort((a, b) => b - a)[0] : 0;
+  const top = desc ? M.best[deepest] : S.best!;
   return <>
     <div className="cards3">
       <div className="mini"><b>{fmt(rolls)}</b><span>Rolls</span></div>
@@ -70,10 +74,10 @@ function PaneLog() {
     <h3>Latest rolls</h3>
     {desc
       ? <table id="dLog">
-        <thead><tr><th>Number</th><th className="r">Depth</th><th className="r">EP</th><th>Tier</th><th className="r">New</th></tr></thead>
-        <tbody>{D.log.map((l, i) => (
+        <thead><tr><th>Number</th><th className="r">Depth</th><th className="r">EP</th><th className="r">XP</th><th>Tier</th><th className="r">New</th></tr></thead>
+        <tbody>{M.log.map((l, i) => (
           <tr key={i} className="go" data-n={l.n} title="Replay this roll" onClick={() => watch(l.n, l.d)}>
-            <td>{fmt(l.n)}</td><td className="r">{l.d}</td><td className="r">{fmt(l.t)}</td><td style={{ color: TIERS[l.k].color }}>{TIERS[l.k].name}</td><td className="r">{l.f || ''}</td>
+            <td>{fmt(l.n)}</td><td className="r">{l.d}</td><td className="r">{fmt(l.t)}</td><td className="r">{fmt(l.x)}</td><td style={{ color: TIERS[l.k].color }}>{TIERS[l.k].name}</td><td className="r">{l.f || ''}</td>
           </tr>
         ))}</tbody>
       </table>
@@ -91,7 +95,7 @@ function PaneLog() {
 type CodexF = { tierF: string; own: string; q: string };
 function PaneCodex({ f, set }: { f: CodexF; set: (p: Partial<CodexF>) => void }) {
   const { S, D, V } = useGame();
-  const desc = V.mode === 'descent', d = D.depth, have = desc ? D.badges : S.badges;
+  const desc = V.mode === 'descent', d = D.run.depth, have = desc ? D.meta.badges : S.badges;
   const base = desc ? BADGES_AT[d - 1] : ALL_BADGES, size = desc ? sizeAt(d) : ROLLS;
   const possible = base.filter(b => b.count > 0).length, deeper = base.length - possible;
   const found = base.filter(b => have[b.name]).length, q = f.q.trim().toLowerCase();
@@ -146,7 +150,7 @@ function Trend({ name, d }: { name: string; d: number }) {
 
 function PaneSets() {
   const { S, D, V } = useGame();
-  const badges = V.mode === 'descent' ? D.badges : S.badges;
+  const badges = V.mode === 'descent' ? D.meta.badges : S.badges;
   return <>
     <p>Sets group badges into collections. They don't change your score. Finish all 16 for bragging rights.</p>
     <div className="sets">{SETS.map(s => {
@@ -212,7 +216,10 @@ function PaneHow() {
       </table>
     </div>
     <h3>Badge rarity</h3><p>Common appears on over 10% of rolls, Uncommon on 1 to 10%, Rare on 0.1 to 1%, Epic on 0.01 to 0.1%, Anomaly on 0.001 to 0.01%, and Mythic on less than 0.001%.</p>
-    <h3>Descent</h3><p>Descent starts you with one reel rolling 0 to 9. Each depth adds a reel: depth <i>d</i> rolls 0 to 10<sup>d</sup> − 1, and depth 6 rolls 0 to 1,000,000 like Classic. The rules are the same, but a badge is worth 100 divided by its chance <b>at your depth</b>, so its value changes as you go deeper, and some badges can't happen until you have more reels. A roll's tier comes from how it ranks among every roll at your depth. All the EP you earn is XP. It fills the level bar, five levels to a depth, and the fifth adds the next reel. Descent has its own save, separate from Classic.</p>
+    <h3>Descent</h3><p>Descent starts you with one reel rolling 0 to 9. Each depth adds a reel: depth <i>d</i> rolls 0 to 10<sup>d</sup> − 1, and depth 6 rolls 0 to 1,000,000 like Classic. The rules are the same, but a badge is worth 100 divided by its chance <b>at your depth</b>, so its value changes as you go deeper, and some badges can't happen until you have more reels. A roll's tier comes from how it ranks among every roll at your depth. Descent has its own save, separate from Classic.</p>
+    <h3>XP and MULT</h3><p>EP is still the true score of the number you rolled: it sets the tier and never changes. What fills the level bar is <b>XP = EP × MULT</b>. MULT starts at 1 and grows with what you build, so the same roll pays more as the dive goes on. Five levels make a depth, and the fifth adds the next reel.</p>
+    <h3>Salvage</h3><p>Every roll also pays Salvage: the square root of how many typical rolls it's worth, rounded up. A typical roll pays 1, a roll worth 100 typical ones pays 10. Spend it in the Winch Room on Ballast Tanks (MULT), Salvage Nets, the Winch (a faster reveal; level 5 unlocks Fast and level 10 Turbo) and Sonar (Luck).</p>
+    <h3>Luck</h3><p>Classic never changes the odds, and neither does Descent: every number is equally likely to be drawn. Luck changes how many are drawn. At Luck 1.3 a press sounds one number, plus a second one 30% of the time, and keeps whichever scores more EP; the other flicks past as a ghost. Two numbers make a roll in the top 10% about twice as likely: 1 − 0.9² = 19%.</p>
     <h3>About this game</h3><p>Million Fathoms is an unofficial offline fan practice game based on the scoring of the daily game RNGdle. It has no connection to RNGdle, and rolls here don't count towards any account there. Badge rules were rebuilt from publicly shared data, so a score could occasionally differ from the real game.</p>
   </>;
 }
@@ -240,7 +247,7 @@ function PaneSettings({ confirm, setConfirm, confirmD, setConfirmD }: { confirm:
       </div>
       <div id="dResetBox">
         {confirmD
-          ? <><p style={{ color: 'var(--ink)' }}>Erase Descent progress: depth {D.depth}, level {D.level}, {fmt(D.xp)} XP and {fmt(D.rolls)} rolls? Classic progress stays. This can't be undone.</p>
+          ? <><p style={{ color: 'var(--ink)' }}>Erase all Descent progress: this dive at depth {D.run.depth}, level {D.run.level}, plus {fmt(D.meta.rolls)} rolls, your Descent badges and {fmt(D.meta.pressure)} Pressure? Classic progress stays. This can't be undone.</p>
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="btn danger" id="dWipe" onClick={() => { wipeDescent(); setConfirmD(false); }}>Erase Descent</button>
               <button className="btn ghost" id="dKeep" onClick={() => setConfirmD(false)}>Keep it</button>
@@ -251,20 +258,19 @@ function PaneSettings({ confirm, setConfirm, confirmD, setConfirmD }: { confirm:
   );
 }
 
-/* Dev only (#dev): the whole level table, for comparing and tuning pacing in src/descent/pacing.ts. */
+/* Dev only (#dev): the whole level table and the pacing bot, for tuning src/descent/pacing.ts. */
 function PaneLevels() {
   const { D } = useGame();
-  const [sim, setSim] = useState<number[] | null>(null), [busy, setBusy] = useState(false);
-  const run = () => { setBusy(true); setTimeout(() => { setSim(TABLE.map(r => simulateRolls(r, sampleTotal))); setBusy(false); }, 20); };
-  const r1 = (v: number) => v < 100 ? v.toFixed(1) : fmt(v);
+  const [rep, setRep] = useState<ReturnType<typeof botReport> | null>(null), [busy, setBusy] = useState(false);
+  const run = () => { setBusy(true); setTimeout(() => { setRep(botReport([1, 2, 3, 4, 5], 240)); setBusy(false); }, 20); };
   return <>
-    <p>Dev only. Pacing lives in <b>src/descent/pacing.ts</b>: target rolls per depth {PACING.targetRolls.map(fmt).join(', ')}; level shares {PACING.levelShare.join(', ')}; requirement = target rolls × {PACING.basis} EP per roll, rounded to {PACING.sigFigs} figures.</p>
+    <p>Dev only. Pacing lives in <b>src/descent/pacing.ts</b>: level requirement = {fmt(PACING.levelBase)} × {PACING.levelGrowth}^(level − 1) XP, rounded to {PACING.sigFigs} figures. The pacing bot plays the real rules at the fastest unlocked speed, buying the cheapest upgrade it can, and times each roll with the real reveal timings (npm run sim:descent prints the same report).</p>
     <h3>Per depth</h3>
     <div style={{ overflowX: 'auto' }}>
       <table className="lvtab" id="lvDepths">
         <thead><tr><th>Depth</th><th>Zone</th><th className="r">Space</th><th className="r">Badges</th><th className="r">Median EP</th><th className="r">Mean EP</th><th className="r">Mean ÷ median</th><th className="r">Max EP</th><th>Tier floors, Common to Mythic</th></tr></thead>
         <tbody>{STATS.map((st, i) => (
-          <tr key={i} className={i + 1 === D.depth ? 'here' : ''}>
+          <tr key={i} className={i + 1 === D.run.depth ? 'here' : ''}>
             <td>{i + 1}</td><td style={{ color: TIERS[i].color }}>{TIERS[i].zone}</td><td className="r">{fmt(st.size)}</td>
             <td className="r">{BADGES_AT[i].filter(b => b.count).length}</td><td className="r">{fmt(st.median)}</td><td className="r">{fmt(st.mean)}</td>
             <td className="r">{(st.mean / st.median).toFixed(2)}</td><td className="r">{fmt(st.max)}</td>
@@ -273,17 +279,20 @@ function PaneLevels() {
         ))}</tbody>
       </table>
     </div>
+    <h3>Pacing bot</h3>
+    <button className="btn ghost" id="lSim" disabled={busy} onClick={run}>{busy ? 'Simulating…' : rep ? 'Run again' : 'Run the pacing bot (5 runs, 4 hours each)'}</button>
+    {rep && <table className="lvtab" id="lvMiles"><thead><tr><th>Milestone</th><th className="r">Median</th><th className="r">Runs</th></tr></thead>
+      <tbody>{rep.milestones.map(m => <tr key={m.k}><td>{m.k}</td><td className="r">{fmtMin(m.min)}</td><td className="r">{m.got}/{rep.runs}</td></tr>)}</tbody></table>}
     <h3>Per level</h3>
-    <p>Target rolls is what the requirement was built from. Rolls at mean is requirement ÷ mean EP; over many rolls EP averages toward the mean, so this runs faster than the target. Simulated is the median of 201 runs drawn from the depth's exact roll distribution.</p>
-    <button className="btn ghost" id="lSim" disabled={busy} onClick={run}>{busy ? 'Simulating…' : sim ? 'Simulate again' : 'Simulate rolls per level'}</button>
     <div style={{ overflowX: 'auto' }}>
       <table className="lvtab" id="lvLevels">
-        <thead><tr><th>Lv</th><th>Depth</th><th className="r">Needs EP</th><th className="r">XP from</th><th className="r">Target rolls</th><th className="r">Rolls at mean</th><th className="r">Simulated</th><th>Then</th></tr></thead>
-        <tbody>{TABLE.map((r, i) => (
-          <tr key={r.level} className={r.level === D.level ? 'here' : ''}>
+        <thead><tr><th>Lv</th><th>Depth</th><th className="r">Needs XP</th><th className="r">XP from</th><th className="r">Typical rolls</th><th className="r">Bot reaches</th><th className="r">Runs</th><th>Then</th></tr></thead>
+        <tbody>{TABLE.map(r => (
+          <tr key={r.level} className={r.level === D.run.level ? 'here' : ''}>
             <td>{r.level}</td><td>{r.depth}</td><td className="r">{fmt(r.req)}</td><td className="r">{fmt(r.start)}</td>
-            <td className="r">{r1(r.targetRolls)}</td><td className="r">{r1(r.req / STATS[r.depth - 1].mean)}</td>
-            <td className="r">{sim ? fmt(sim[i]) : ''}</td>
+            <td className="r">{fmt(r.req / STATS[r.depth - 1].median)}</td>
+            <td className="r">{rep ? fmtMin(rep.levels[r.level].min) : ''}</td>
+            <td className="r">{rep ? `${rep.levels[r.level].got}/${rep.runs}` : ''}</td>
             <td>{r.level === TABLE.length ? 'Cap' : r.step === PACING.levelsPerDepth ? `Reel ${r.depth + 1}` : ''}</td>
           </tr>
         ))}</tbody>

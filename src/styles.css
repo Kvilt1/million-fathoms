@@ -96,6 +96,8 @@ canvas#fx { pointer-events: none; z-index: 40; }
 .seg button[aria-pressed="true"] { color: var(--amber-hi); text-shadow: var(--glow); }
 .seg button[aria-pressed="true"]::before { content: "(*) "; color: var(--amber); }
 .seg button:hover { color: var(--ink); }
+.seg button.locked { color: var(--faint); }
+.seg button.locked small { font-size: .8em; color: var(--faint); }
 .stats { margin-left: auto; display: flex; align-items: baseline; }
 .stat { display: flex; flex-direction: row-reverse; align-items: baseline; gap: 7px; padding: 0 12px; white-space: nowrap; border-left: 1px dashed var(--line); }
 .stat span { color: var(--dim); text-transform: lowercase; }
@@ -187,6 +189,15 @@ canvas#fx { pointer-events: none; z-index: 40; }
 @keyframes gold { 50% { color: var(--bg); background: var(--t6); text-shadow: none; } }
 .meta { color: var(--dim); font-size: 18px; min-height: 1.25em; }
 .meta b { color: var(--amber-hi); }
+/* Descent: paid EP × MULT = XP under the EP counter */
+.xpline { font-size: 17px; line-height: 1.1; min-height: 1.1em; color: var(--dim); white-space: nowrap; overflow: hidden; max-width: 100%; }
+.xpline b { color: var(--ink); }
+.xpline b.xp { color: var(--amber-hi); text-shadow: var(--glow); }
+/* Descent: the currency strip under the controls */
+.dhud { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 2px 16px; max-width: min(640px, 100%); font-size: 17px; color: var(--dim); }
+.dhud .chip::before { content: none; }
+.dhud b { color: var(--amber-hi); }
+.dhud .ghost { color: var(--faint); font-style: italic; }
 
 /* The badge being revealed: a log line that prints itself. */
 .now { display: grid; justify-items: center; gap: 4px; width: 100%; animation: nowin .16s steps(2, end); }
@@ -392,6 +403,14 @@ tr.go { cursor: pointer; } tr.go:hover td { background: var(--amber); color: var
 .btn.danger { background: var(--red); box-shadow: 4px 4px 0 #ff4d3d33; }
 .btn:disabled { opacity: .5; cursor: default; }
 .result-head { font-size: 34px; line-height: 1.1; color: var(--tier); text-shadow: 0 0 14px color-mix(in srgb, var(--tier) 55%, transparent); margin: 8px 0 2px; }
+/* Winch Room and the other Descent shops: one row per item, its button on the right */
+.shop { display: grid; gap: 8px; margin-top: 10px; }
+.shop .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; align-items: center; padding: 6px 10px 4px; background: var(--well); border-left: 2px solid var(--line); }
+.shop .item.ok { border-left-color: var(--amber); }
+.shop .item .nm { font-size: 21px; color: var(--amber-hi); }
+.shop .item .lv { color: var(--dim); font-size: 17px; margin-left: 6px; }
+.shop .item .ds { grid-column: 1; font-size: 16px; color: var(--dim); }
+.shop .item .btn { grid-column: 2; grid-row: 1 / span 2; }
 .settings { display: grid; gap: 2px; max-width: 520px; }
 .settings label { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 46px; text-transform: lowercase; border-bottom: 1px dashed var(--hair); cursor: pointer; }
 .settings label:hover { color: var(--amber-hi); }
@@ -473,6 +492,10 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 20px; border: 0; bord
   .toasts { bottom: 44px; }
   .lvl-text { font-size: 17px; letter-spacing: 0; }
   .lvl-sub { font-size: 14px; letter-spacing: 0; }
+  .dhud { font-size: 15px; gap: 0 10px; }
+  .dhud .ghost { display: none; }
+  .xpline { font-size: 15px; }
+  .seg button small { display: none; }
   .lvl::before, .lvl::after { top: 26px; }
   .sheet { padding: 1.2em 1.3ch .8em; }
   .pane { padding: 10px 2px 12px; }

@@ -13,7 +13,13 @@ import { sizeAt, scoreAt, FLOORS, rollsBelowAt, reelsAt, BADGES_AT, STATS, rollA
 import { DREVEAL, REVEAL, badgeMs, descentBadgeMs } from '../src/game/timing';
 import { TABLE, LEVELS, gain, depthOf, bar, maxed, leadU } from '../src/descent/levels';
 import { PACING } from '../src/descent/pacing';
-import { parseDescent, serializeDescent, freshDescent, loadDescent, saveDescentNow, DESCENT_KEY, loadMode, saveMode } from '../src/descent/save';
+import { parseDescent, serializeDescent, loadDescent, saveDescentNow, migrateV1, pressureFor, DESCENT_KEY, V1_KEY, loadMode, saveMode } from '../src/descent/save';
+import { freshSave } from '../src/descent/state';
+import { salvageBase, shopCost, buyShop, luckOf, speedsOf, speedOf, winchFactor } from '../src/descent/economy';
+import { chooseNumber, seededDice, soundings, seeded } from '../src/descent/sounding';
+import { settleRoll, multOf, termsFor } from '../src/descent/settle';
+import { runBot } from '../src/descent/bot';
+import { descentRollMs, dHold } from '../src/game/timing';
 
 const fails: string[] = [];
 const ok = (cond: boolean, what: string) => { console.log(cond ? '  ok  ' : '  FAIL', what); if (!cond) fails.push(what); };
@@ -74,7 +80,7 @@ ok(FLOORS[5].join() === TIERS.map(t => t.floor).join(), `depth 6 tier floors equ
 ok(TABLE.length === 30 && LEVELS === 30, '30 levels, 5 per depth');
 ok(TABLE.every((r, i) => i === 0 || r.req > TABLE[i - 1].req), `requirements rise level by level (${TABLE[0].req.toLocaleString('en-US')} to ${TABLE[29].req.toLocaleString('en-US')})`);
 ok(TABLE.every((r, i) => r.start === (i ? TABLE[i - 1].end : 0) && r.end === r.start + r.req), 'levels are back to back in lifetime XP');
-ok(Math.abs(PACING.levelShare.reduce((a, b) => a + b, 0) - 1) < 1e-9 && PACING.levelShare.every((v, i) => !i || v > PACING.levelShare[i - 1]), 'level shares rise and sum to 1');
+ok(TABLE.every((r, i) => !i || Math.abs(r.req / TABLE[i - 1].req - PACING.levelGrowth) < .08), `each level needs about ×${PACING.levelGrowth} the last`);
 ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5), 'levels 1 to 5 are depth 1, 6 to 10 depth 2, and so on');
 {
   // walk from nothing to the cap one level at a time: reels are added only on the 5th level-up of a depth
@@ -98,23 +104,87 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(leadU(0, 1) === 0 && leadU(TABLE[4].end, 1) < 1 && leadU(TABLE[5].start, 2) >= 1, 'the lead hangs inside the current depth\'s zone');
 }
 
+/* ---------- Economy ---------- */
+{
+  const med = (d: number) => STATS[d - 1].median;
+  ok(salvageBase(med(3), 3) === 1 && salvageBase(med(3) * 100, 3) === 10 && salvageBase(med(3) * 10000, 3) === 100 && salvageBase(0, 2) === 1, 'Salvage: a median roll pays 1, a 100× roll 10, a 10,000× jackpot 100, never less than 1');
+  ok(shopCost('ballast', 0) === 15 && shopCost('ballast', 2) === Math.ceil(15 * 1.15 ** 2) && shopCost('winch', 10) === Infinity, 'shop costs grow by their factor, and the Winch stops at 10');
+  const s = freshSave(); s.run.salvage = 40;
+  ok(buyShop(s, 'winch') && s.run.shop.winch === 1 && s.run.salvage === 15 && !buyShop(s, 'sonar') && s.run.shop.sonar === 0, 'buying spends Salvage, and nothing is bought on credit');
+  ok(speedsOf(s).join() === 'show' && (s.opts.speed = 'turbo', speedOf(s)) === 'show', 'a fresh dive plays at Normal only');
+  s.run.shop.winch = 5; ok(speedsOf(s).join() === 'show,fast' && speedOf(s) === 'fast', 'Winch 5 unlocks Fast');
+  s.run.shop.winch = 10; ok(speedOf(s) === 'turbo' && Math.abs(winchFactor(s) - .9 ** 10) < 1e-12, 'Winch 10 unlocks Turbo, and each level shortens the reveal by 10%');
+  ok(dHold('turbo', 0, 1, 8) === 10 && dHold('show', 1, .5) === 500, 'Turbo shares one 80 ms cascade between Common badges; the Winch scales holds');
+  s.run.shop.sonar = 3; ok(Math.abs(luckOf(s) - 1.3) < 1e-9, 'Sonar adds 0.1 Luck a level');
+}
+/* ---------- Luck ---------- */
+{
+  const rng = seeded(7); let two = 0; for (let i = 0; i < 20000; i++) if (soundings(1.5, rng) === 2) two++;
+  ok(Math.abs(two / 20000 - .5) < .02 && soundings(1, rng) === 1 && soundings(3, rng) === 3, `Luck 1.5 sounds two numbers half the time (${(two / 200).toFixed(1)}%)`);
+  // best of 2 roughly doubles the odds of a top-10% roll at depth 3
+  const s = freshSave(); s.run.shop.sonar = 10; const dice = seededDice(11); let epic = 0, epic1 = 0; const N = 20000;
+  for (let i = 0; i < N; i++) { if (chooseNumber(s, 3, dice).r.tier >= 4) epic++; }
+  const one = freshSave(); for (let i = 0; i < N; i++) { if (chooseNumber(one, 3, dice).r.tier >= 4) epic1++; }
+  ok(epic1 / N > .08 && epic1 / N < .12 && Math.abs(epic / epic1 - (1 - .9 ** 2) / .1) < .25, `Luck 2 takes Epic+ rolls from ${(100 * epic1 / N).toFixed(1)}% to ${(100 * epic / N).toFixed(1)}% (1 - 0.9² = 19%)`);
+  const snd = chooseNumber(s, 2, seededDice(3));
+  ok(snd.ghosts.length === 1 && snd.ghosts[0].total <= snd.r.total && snd.luck === 2, 'Sonar keeps the higher-EP number and shows the other as a ghost');
+}
+/* ---------- Settling a roll ---------- */
+{
+  const s = freshSave(), r = scoreAt(7, 1);
+  const b = settleRoll(s, r, { dt: 5 });
+  ok(b.base === r.total && b.mult === 1 && b.xp === r.total && s.run.xp === r.total && s.meta.rolls === 1 && s.run.rolls === 1, `a roll pays its EP as XP at MULT 1 (${r.total})`);
+  ok(b.salvage === salvageBase(r.total, 1) && s.run.salvage === b.salvage && s.meta.log[0].x === b.xp && s.meta.badges['Single Digit'] === 1 && b.fresh.has('Single Digit'), 'it pays Salvage, logs the XP and records badges');
+  s.run.shop.ballast = 5; s.meta.pressureEarned = 10;
+  ok(Math.abs(multOf(termsFor(s)) - 1.5 * 1.2) < 1e-9, 'MULT = (1 + 0.1 × Ballast) × (1 + 0.02 × Pressure)');
+  const b2 = settleRoll(s, scoreAt(7, 1), { dt: 1 });
+  ok(b2.xp === Math.round(r.total * 1.8) && !b2.fresh.size && s.run.play === 6, 'XP is EP × MULT, and play time adds up');
+  const big = freshSave(); const g = settleRoll(big, { ...scoreAt(777, 3), total: TABLE[6].start + 5, d: 1 } as ReturnType<typeof scoreAt>, { dt: 0 });
+  ok(g.events.map(e => e.type).join() === 'level,level,level,level,digit,level' && big.run.depth === 2, 'a huge roll chains level-ups through a digit-up');
+}
+/* ---------- Roll timing for the bot ---------- */
+{
+  const r = scoreAt(42, 3), o = { reels: 3, tier: r.tier, badges: r.paid.map(b => b.tier), outranked: r.outranked.length > 0, events: [], winch: 1 };
+  const show = descentRollMs({ ...o, speed: 'show' }), fast = descentRollMs({ ...o, speed: 'fast' }), turbo = descentRollMs({ ...o, speed: 'turbo' });
+  ok(show > fast && fast > turbo && turbo > 400 && descentRollMs({ ...o, speed: 'show', winch: .5 }) < show, `a roll takes ${(show / 1000).toFixed(1)} s at Normal, ${(fast / 1000).toFixed(1)} s at Fast, ${(turbo / 1000).toFixed(1)} s at Turbo`);
+}
+/* ---------- The pacing bot ---------- */
+{
+  const t = Date.now(), a = runBot({ seed: 1, minutes: 30 }), b = runBot({ seed: 1, minutes: 30 });
+  ok(JSON.stringify(a.at) === JSON.stringify(b.at) && a.rolls === b.rolls, `the bot is repeatable (${a.rolls} rolls in 30 minutes of play, ${Date.now() - t} ms)`);
+  ok(a.levelAt[2] !== null && a.levelAt[2]! < 5 && a.at['first upgrade'] < 5, `the bot levels up and buys early (Lv 2 at ${a.levelAt[2]!.toFixed(1)} min)`);
+}
+
 /* ---------- Save and load ---------- */
 {
   const mem = new Map<string, string>();
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
-  ok(JSON.stringify(loadDescent()) === JSON.stringify(freshDescent()), 'no save: fresh Descent at depth 1, level 1');
-  const s = { ...freshDescent(), level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 321, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, life: TABLE[11].start + 77, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1 }] };
+  ok(JSON.stringify(loadDescent()) === JSON.stringify(freshSave()), 'no save: a fresh dive at depth 1, level 1');
+  const s = freshSave();
+  Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0 } });
+  Object.assign(s.meta, { rolls: 321, life: 999, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1, x: 12000 }], pressure: 2, pressureEarned: 5 });
+  s.opts.speed = 'fast';
   saveDescentNow(s);
-  ok(mem.has(DESCENT_KEY) && !mem.has('million-fathoms-v1'), 'Descent saves under its own key, not Classic\'s');
+  ok(mem.has(DESCENT_KEY) && !mem.has('million-fathoms-v1') && DESCENT_KEY.endsWith('-v2'), 'Descent saves under its own v2 key, not Classic\'s');
   ok(JSON.stringify(loadDescent()) === JSON.stringify(s), 'save and load round-trip');
   ok(serializeDescent(parseDescent(serializeDescent(s))) === serializeDescent(s), 'parse and serialize are inverse');
-  const bad = parseDescent(JSON.stringify({ level: 99, depth: 1, xp: -5, rolls: 'x' }));
-  ok(bad.level === 30 && bad.depth === 6 && bad.xp === 0 && bad.rolls === 0, 'bad values are repaired, depth follows level');
-  const behind = parseDescent(JSON.stringify({ ...s, level: 1, depth: 1, xp: TABLE[7].start }));
-  ok(behind.level === 8 && behind.depth === 2, 'a level the XP already passed is caught up on load');
-  ok(parseDescent('not json').level === 1 && parseDescent(null).xp === 0, 'unreadable saves start fresh');
-  const older = parseDescent(JSON.stringify({ level: 3, depth: 1, xp: TABLE[2].start, rolls: 9, log: [{ n: 1 }, { n: 4, d: 1, t: 900, k: 1, f: 0 }] }));
-  ok(older.life === TABLE[2].start && older.tiers.length === 7 && older.log.length === 1, 'a save without lifetime EP, tiers or a valid log is filled in');
+  const bad = parseDescent(JSON.stringify({ run: { level: 99, depth: 1, xp: -5, rolls: 'x', shop: { winch: 50 } }, opts: { speed: 'warp' }, meta: { best: { '9': { n: 1, total: 1, tier: 1 } }, log: [{ n: 1 }] } }));
+  ok(bad.run.level === 30 && bad.run.depth === 6 && bad.run.xp === 0 && bad.run.rolls === 0 && bad.run.shop.winch === 10 && bad.opts.speed === 'show' && !Object.keys(bad.meta.best).length && !bad.meta.log.length, 'bad values are repaired, depth follows level');
+  const behind = parseDescent(JSON.stringify({ ...s, run: { ...s.run, level: 1, depth: 1, xp: TABLE[7].start } }));
+  ok(behind.run.level === 8 && behind.run.depth === 2, 'a level the XP already passed is caught up on load');
+  ok(parseDescent('not json').run.level === 1 && parseDescent(null).run.xp === 0, 'unreadable saves start fresh');
+  // a Descent v1 save converts: a fresh dive, the old badges and stats kept, the old XP as Pressure
+  ok(pressureFor(0) === 0 && pressureFor(8e6) === 2 && pressureFor(27e6) === 3 && pressureFor(26.9e6) === 2, 'Pressure = floor(cbrt(XP ÷ 1,000,000))');
+  const v1 = { v: 1, depth: 4, level: 17, xp: 30e6, rolls: 900, best: { '4': { n: 4242, total: 88000, tier: 5 } }, badges: { Pair: 40, Palindrome: 2 }, last: { n: 4242, d: 4 }, life: 30e6, tiers: [1, 400, 200, 150, 90, 50, 9], log: [{ n: 4242, d: 4, t: 88000, k: 5, f: 0 }] };
+  const m = migrateV1(JSON.stringify(v1))!;
+  ok(m.pressure === 3 && m.save.meta.pressure === 3 && m.save.meta.pressureEarned === 3 && m.save.run.level === 1 && m.save.run.xp === 0, 'v1: 30M XP becomes 3 Pressure and a fresh dive at level 1');
+  ok(m.save.meta.rolls === 900 && m.save.meta.badges.Palindrome === 2 && m.save.meta.best['4'].total === 88000 && m.save.meta.log[0].x === 88000 && m.save.meta.tiers[6] === 9, 'v1: rolls, badges, bests, tiers and log carry over');
+  ok(migrateV1(JSON.stringify({ ...v1, xp: 5 }))!.pressure === 1 && migrateV1(JSON.stringify({ rolls: 0 })) === null && migrateV1('nope') === null, 'v1: anyone who rolled gets at least 1 Pressure; an empty v1 converts to nothing');
+  mem.clear(); mem.set(V1_KEY, JSON.stringify(v1));
+  const loaded = loadDescent();
+  ok(loaded.meta.pressure === 3 && mem.has(DESCENT_KEY) && mem.has(V1_KEY), 'loading converts v1 once, saves v2 and leaves the v1 key alone');
+  mem.set(DESCENT_KEY, serializeDescent(freshSave()));
+  ok(loadDescent().meta.pressure === 0, 'once a v2 save exists (after Reset Descent too), v1 is not converted again');
   ok(loadMode() === 'classic', 'mode defaults to Classic'); saveMode('descent'); ok(loadMode() === 'descent', 'mode is remembered');
 }
 

@@ -1,18 +1,33 @@
-/* Every Descent pacing number lives here. Tune freely: levels.ts builds the level table from this,
-   test:descent checks the result still rises level by level, and the dev Level table (#dev) shows the
-   effect, including how many rolls each level really takes. */
+/* Every Descent pacing number lives here. Tune freely: levels.ts builds the level table from this, the
+   economy, settle and sounding modules read it, and the pacing bot (npm run sim:descent, or the dev Level
+   table with #dev) plays the real rules against it and reports minutes to each milestone. */
 export const PACING = {
   /** Levels per depth. The last level-up at a depth adds the next reel. */
   levelsPerDepth: 5,
-  /** Deepest depth for now. Its last level is the cap; the Hadal Trench comes in a later step. */
+  /** Deepest depth. Its last level is the cap until the Trench opens. */
   maxDepth: 6,
-  /** Typical rolls to clear each depth (all 5 of its levels), depths 1 to 6. */
-  targetRolls: [25, 120, 700, 3000, 15000, 50000],
-  /** Share of a depth's target rolls that each of its levels takes, first to last. Rising; sums to 1. */
-  levelShare: [0.14, 0.17, 0.2, 0.23, 0.26],
-  /** What one "typical roll" is worth when turning rolls into EP. 'median' keeps rare jackpots from
-      skewing the pacing; 'mean' is what EP actually averages out to over many rolls. */
-  basis: 'median' as 'median' | 'mean',
-  /** Requirements are rounded to this many significant figures so the bar reads cleanly. */
+  /** Level requirement in XP: levelBase × levelGrowth^(level - 1), rounded to sigFigs. XP = EP × MULT and
+      MULT grows over a run, so requirements must grow faster than EP does. */
+  levelBase: 15000,
+  levelGrowth: 1.5,
   sigFigs: 2,
+
+  /** Salvage per roll: ceil(sqrt(EP ÷ the depth's median EP)). A median roll pays 1, a 100× roll 10. */
+  salvage: { min: 1 },
+  /** Each Pressure ever earned adds this to MULT's Pressure factor, forever. */
+  pressureXp: 0.02,
+  /** Pressure from a run: floor(cbrt(run XP ÷ pressureDiv)). Old Descent saves convert with the same rule. */
+  pressureDiv: 1e6,
+
+  /** The Winch Room. Cost of the next level = base × growth^owned Salvage. `per` is the effect per level. */
+  shop: {
+    ballast: { base: 15, growth: 1.15, max: 999, per: 0.1 },   // +10% MULT
+    nets: { base: 20, growth: 1.15, max: 999, per: 0.1 },      // +10% Salvage
+    winch: { base: 25, growth: 1.5, max: 10, per: 0.9 },       // reveal ×0.9 per level; Fast at 5, Turbo at 10
+    sonar: { base: 50, growth: 1.6, max: 999, per: 0.1 },      // +0.1 Luck
+  },
+  winch: { fastAt: 5, turboAt: 10 },
+
+  /** Luck L sounds floor(L) numbers, plus one more with chance L - floor(L), and keeps the highest EP. */
+  luck: { base: 1, max: 8 },
 };

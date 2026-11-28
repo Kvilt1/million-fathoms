@@ -114,18 +114,18 @@ export function LevelBar() {
   return (
     <div className="lvl" id="lvl" style={cssVars({ '--c': t.color })} aria-label="Level progress">
       <div className="lvl-text">
-        <b>Lv {l.level}</b> · Depth {l.depth} · {l.maxed ? <span>Max</span> : <span>{fmt(l.have)} / {fmt(l.need)} EP</span>}
+        <b>Lv {l.level}</b> · Depth {l.depth} · {l.maxed ? <span>Max</span> : <span>{fmt(l.have)} / {fmt(l.need)} XP</span>}
       </div>
       <div className="lvl-bar"><i className={l.snap ? 'snap' : ''} style={{ width: `${100 * l.have / l.need}%` }} /></div>
-      <div className="lvl-sub" id="lvlSub">{levelTeaser(l)}</div>
-      {V.gain && <span key={V.gain.key} className="lvl-gain" aria-hidden="true">+{fmt(V.gain.ep)} EP</span>}
+      <div className="lvl-sub" id="lvlSub">{levelTeaser(l, V.dh.mult)}</div>
+      {V.gain && <span key={V.gain.key} className="lvl-gain" aria-hidden="true">+{fmt(V.gain.xp)} XP</span>}
     </div>
   );
 }
-/** Under the bar: the rolls left at a typical roll, and what the next reel opens. */
-function levelTeaser(l: { level: number; depth: number; have: number; need: number; maxed: boolean }) {
+/** Under the bar: the rolls left at a typical roll (the depth's median EP × MULT), and what the next reel opens. */
+function levelTeaser(l: { level: number; depth: number; have: number; need: number; maxed: boolean }, mult: number) {
   if (l.maxed) return 'Max level. Resurface is coming.';
-  const per = STATS[l.depth - 1].median, left = Math.max(1, Math.ceil((l.need - l.have) / per));
+  const per = STATS[l.depth - 1].median * mult, left = Math.max(1, Math.ceil((l.need - l.have) / per));
   const parts = [`~${fmt(left)} roll${left === 1 ? '' : 's'} to Lv ${l.level + 1 > LEVELS ? 'max' : l.level + 1}`];
   if (l.depth < PACING.maxDepth) {
     const levels = l.depth * PACING.levelsPerDepth - l.level + 1;
@@ -143,7 +143,7 @@ export function DepthLadder() {
         const t = TIERS[d - 1], here = d === V.lvl.depth, past = d < V.lvl.depth;
         return (
           <div key={d} className={here ? 'here' : past ? '' : 'deep'} style={cssVars({ '--c': t.color })}>
-            <b>Depth {d}</b><span>{t.zone}{D.best[d] && <em className="best"> · best {compact(D.best[d].total)}</em>}</span><i title={`Rolls 0 to ${fmt(sizeAt(d) - 1)}`}>{d === 1 ? '1 reel' : `${reelsAt(d) === 7 ? 6 : d} reels · Lv ${TABLE[(d - 1) * 5].level}`}</i>
+            <b>Depth {d}</b><span>{t.zone}{D.meta.best[d] && <em className="best"> · best {compact(D.meta.best[d].total)}</em>}</span><i title={`Rolls 0 to ${fmt(sizeAt(d) - 1)}`}>{d === 1 ? '1 reel' : `${reelsAt(d) === 7 ? 6 : d} reels · Lv ${TABLE[(d - 1) * 5].level}`}</i>
           </div>
         );
       }).reverse()}

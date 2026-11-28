@@ -3,7 +3,7 @@
    driven directly here. Moved from the original app.js with the same timings. */
 import { useSyncExternalStore } from 'react';
 import {
-  TIERS, BADGE_TIERS, BY_NAME, ROLLS, MAX_ROLL, fmt, clamp, zoneOf, tierOf, rollsBelow, scoreRoll, randomRoll, badgeColor, fathoms,
+  TIERS, BADGE_TIERS, BY_NAME, ROLLS, MAX_ROLL, fmt, clamp, zoneOf, tierOf, rollsBelow, scoreRoll, randomRoll, badgeColor,
   type Badge, type Result,
 } from './score';
 import { load, save as persist, fresh, type SaveState, type Speed } from './save';
@@ -12,28 +12,31 @@ import { createSound } from '../engine/sound';
 import { createScene, type Scene } from '../engine/scene';
 import { createFX, type FX } from '../engine/fx';
 import { createReels, type Reels } from '../engine/reels';
-import { REELS, TENSE, REVEAL, DREVEAL, DESCENT, badgeMs, descentBadgeMs, type RunSpeed } from './timing';
+import { REELS, TENSE, REVEAL, badgeMs, type RunSpeed } from './timing';
 import { highlight, type HLStyle } from './highlights';
-import { scoreAt, tierAt, rollAt, reelsAt, sizeAt, opensAt, FLOORS, type DResult } from '../descent/score';
-import { TABLE, gain, bar, maxed, leadU, type LevelEvent, type Progress } from '../descent/levels';
-import { loadDescent, saveDescent, saveDescentNow, freshDescent, loadMode, saveMode, type DescentSave, type Mode } from '../descent/save';
+import { scoreAt, FLOORS, type DResult } from '../descent/score';
+import { TABLE } from '../descent/levels';
+import { loadMode, saveMode, type Mode } from '../descent/save';
+import * as Flow from '../descent/flow';
+import { D, initFlow, type DHud, type XpLine } from '../descent/flow';
+import type { Reels as ReelsT } from '../engine/reels';
+import type { Sound as SoundT } from '../engine/sound';
 
 export const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 export let S: SaveState = load();
 const save = () => persist(S);
-/** Descent progress: its own save, separate from Classic's `S`. */
-export let D: DescentSave = loadDescent();
-const saveD = () => saveDescent(D);
+/** Descent progress lives in descent/flow.ts, under its own save. */
+export { D };
 /** The dev-only Level table shows in the dev server, or in the built file with #dev in the URL. */
 export const DEV = import.meta.env.DEV || /(^|[#&])dev(&|$)/.test(location.hash);
 
 /* ---------- View state for React ---------- */
-export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'how' | 'settings' | 'levels';
+export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'winch' | 'how' | 'settings' | 'levels';
 export type { Mode };
 /** The key that opens each drawer tab, shown on the dock's key caps. */
-export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', how: 'H', settings: 'O', levels: 'V' };
+export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', winch: 'W', how: 'H', settings: 'O', levels: 'V' };
 /** Drawer tabs per mode. Check is Classic's; Descent adds the dev Level table. */
-export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
+export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
 export type MetaView = { text: string } | { zone: string; fm: number; pct: number; depth?: number };
 export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string }
 /** The badge being revealed right now, or the closing outranked line. */
@@ -42,7 +45,8 @@ export type FinishView = { r: Result };
 /** The Descent level bar as shown, which can lag the save while EP climbs in. `snap` skips the fill transition. */
 export interface LevelView { level: number; depth: number; have: number; need: number; maxed: boolean; snap: boolean }
 export interface View {
-  mode: Mode; lvl: LevelView; gain: { key: number; ep: number } | null;
+  mode: Mode; lvl: LevelView; gain: { key: number; xp: number } | null;
+  /** Descent: the HUD's shown values, the last roll's XP line, and Sonar's rejected numbers */ dh: DHud; xpline: XpLine | null; ghost: string | null;
   /** Descent: the depth the reels are showing, which a replay of an older roll can change */ reelDepth: number;
   haulTitle: string; haulCount: string;
   haul: null | { rows: HaulRow[]; outranked: Badge[] };
@@ -55,6 +59,7 @@ export interface View {
 }
 export const V: View = {
   mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
+  dh: { salvage: 0, luck: 1, mult: 1 }, xpline: null, ghost: null,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',
@@ -65,6 +70,18 @@ export function emit() { version++; subs.forEach(f => f()); }
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 /** Re-renders the calling component whenever game state changes. */
 export function useGame() { useSyncExternalStore(subscribe, () => version); return { V, S, D }; }
+
+/** What the Descent loop (descent/flow.ts) gets from here: the view, the engines and the shared effects. */
+export interface Stage {
+  V: View; G: typeof G; emit: () => void; reduced: boolean;
+  Reel: ReelsT; Scene: Scene; FX: FX; Sound: SoundT; $: (id: string) => HTMLElement;
+  wait: (ms: number) => Promise<void>; toast: (text: string) => void; flashText: (text: string, color: string, big?: boolean) => void;
+  bump: (id: string) => void; shake: (amp: number, ms?: number) => void; setTier: (color: string) => void;
+  tweenEP: (to: number, ms: number) => void; setEP: (v: number) => void; setHex: (n: number | null) => void; scrambleHex: (size: number) => void;
+  useFloors: (d: number) => void;
+  celebrate: (r: Result, speed: RunSpeed) => void; showFinal: (r: Result) => void; mythicCard: (r: Result) => Promise<void>;
+  refreshStats: () => void; rows: (list: Badge[], isNew: (b: Badge) => boolean, animate: boolean) => HaulRow[]; nowKey: () => number;
+}
 
 /* ---------- Engines ---------- */
 export const Sound = createSound(() => S.opts, () => S.best?.tier ?? 0);
@@ -83,9 +100,11 @@ function retrigger(el: HTMLElement, cls: string) { el.classList.remove(cls); voi
 /* The EP counter, and under it how far the running total is from the next tier: [#####.......] RARE in 1,943 */
 const BAR = 24;
 let barShown = '';
+/** Which tier floors the bar measures against: 0 for Classic's, or a Descent depth. */
+let floorDepth = 0;
 function setEP(v: number) {
   $('ep').innerHTML = `${fmt(v)} <small>EP</small>`;
-  const floors = V.mode === 'descent' ? FLOORS[D.depth - 1] : TIERS.map(t => t.floor);
+  const floors = floorDepth ? FLOORS[floorDepth - 1] : TIERS.map(t => t.floor);
   let t = 6; while (t > 0 && v < floors[t]) t--;
   const next = floors[t + 1], top = next === undefined || next === Infinity;
   const fill = top ? BAR : Math.floor(BAR * clamp((v - floors[t]) / (next - floors[t]), 0, 1));
@@ -178,18 +197,16 @@ function mythicCard(r: Result) {
 export function closeFinish() { V.finish = null; Sound.music?.cue({ type: 'finish', open: false }); emit(); const f = finishDone; finishDone = null; f?.(); }
 
 /* ---------- The roll ---------- */
+/** Play a roll. In Descent, `n` forces that number (tests and replays) instead of sounding one. */
 export async function play(n: number, { preview = false, depth = 0 } = {}) {
+  if (V.mode === 'descent') return Flow.play(n, { preview, depth });
   if (G.busy) return;
-  G.busy = true; G.skip = false; G.preview = preview; Sound.init();
-  const desc = V.mode === 'descent', d = desc && preview && depth ? depth : D.depth;
-  if (desc && Reel.count() !== reelsAt(d)) { Reel.setCount(reelsAt(d)); V.reelDepth = d; }
-  const speed: RunSpeed = document.hidden ? 'instant' : S.opts.speed, cfg = REELS[speed], r = desc ? scoreAt(n, d) : scoreRoll(n);
-  // Descent: the lead hangs inside the depth's zone, sunk by level progress after this roll's EP.
-  const top = desc ? d - 1 : 0, rules = desc ? descentRules(d, D.xp, preview) : classicRules(preview);
-  if (desc) { r.u = rules.zoneOf(r.total); r.fm = Math.round(fathoms(r.u)); }
+  G.busy = true; G.skip = false; G.preview = preview; Sound.init(); floorDepth = 0;
+  const speed: 'show' | 'fast' | 'instant' = document.hidden ? 'instant' : S.opts.speed, cfg = REELS[speed], r = scoreRoll(n);
+  const top = 0, rules = classicRules(preview);
   V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip';
   setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
-  V.haulTitle = preview ? 'Replay' : `Roll ${fmt((desc ? D.rolls : S.rolls) + 1)}`; V.haulCount = '';
+  V.haulTitle = preview ? 'Replay' : `Roll ${fmt(S.rolls + 1)}`; V.haulCount = '';
   V.stamp = { text: '', mythic: false, hit: 0 };
 
   if (speed === 'instant') {
@@ -203,7 +220,7 @@ export async function play(n: number, { preview = false, depth = 0 } = {}) {
     if (speed === 'show') Sound.press();
     Sound.music?.cue({ type: 'press', speed });
     const tense = speed === 'show' ? TENSE[r.tier] : 0;
-    scrambleHex(desc ? sizeAt(d) : ROLLS);
+    scrambleHex(ROLLS);
     await Reel.spin(n, { spinMs: cfg.spin, stagger: cfg.stagger, tense, skip: () => G.skip });
     setHex(n);
     Scene.sink(top + .05, 6); if (speed === 'show' && !G.skip) Sound.plunge();
@@ -211,7 +228,6 @@ export async function play(n: number, { preview = false, depth = 0 } = {}) {
     Reel.highlight(n, null); V.now = null;
     if (G.skip) tweenEP(r.total, 0);
   }
-  if (desc) return finishDescent(r as DResult, speed, preview);
 
   const info: Info = preview ? { fresh: new Set(), doneSets: [], best: false, firstTier: false } : record(r);
   if (speed !== 'instant') {
@@ -232,19 +248,13 @@ export async function play(n: number, { preview = false, depth = 0 } = {}) {
 /* The slow reveal: one badge at a time, cheapest first, each lighting the digits that earned it and
    adding its EP to the running total. Outranked badges get one dimmed line at the end. Skip ends it. */
 let nowKey = 0;
-/** What differs between modes during the reveal: tiers, where the lead sinks, what counts as new, the tier-up
-    flash, and how long each badge holds and counts up (by badge rarity). */
+/** Classic's reveal rules: tiers, where the lead sinks, what counts as new, the tier-up flash, and how
+    long each badge holds and counts up. Descent's own reveal lives in descent/flow.ts. */
 interface RevealRules {
   tierOf: (total: number) => number; zoneOf: (total: number) => number; isNew: (b: Badge) => boolean; flash: (t: number) => void;
   hold: (speed: 'show' | 'fast', tier: number) => number; count: (speed: 'show' | 'fast', tier: number) => number;
 }
 const classicRules = (preview: boolean): RevealRules => ({ tierOf, zoneOf, isNew: b => !preview && !S.badges[b.name], flash: flashZone, hold: badgeMs, count: s => REVEAL[s].count });
-/** Descent: the lead sinks through the depth's zone as the running total adds to XP; tier-ups flash the tier, since zones are depths here. */
-const descentRules = (d: number, xp: number, preview: boolean): RevealRules => ({
-  tierOf: t => tierAt(t, d), zoneOf: t => leadU(xp + (preview ? 0 : t), d),
-  isNew: b => !preview && !D.badges[b.name], flash: t => flashText(TIERS[t].name, TIERS[t].color),
-  hold: descentBadgeMs, count: (s, tier) => DREVEAL[s].count[tier],
-});
 async function reveal(r: Result, speed: 'show' | 'fast', preview: boolean, rules = classicRules(preview)) {
   const R = REVEAL[speed], show = speed === 'show', order = r.paid.slice().sort((a, b) => a.ep - b.ep);
   let running = 0, tierNow = 0, i = 0;
@@ -280,96 +290,7 @@ function flashZone(t: number) { flashText(TIERS[t].zone, TIERS[t].color); }
 export function rollNext() {
   if (G.busy) { if (!G.skip) Sound.music?.cue({ type: 'skip' }); G.skip = true; if (G.wake) G.wake(); return; }
   if (V.finish || V.drawer.open) return;
-  play(V.mode === 'descent' ? rollAt(D.depth) : randomRoll());
-}
-
-/* ---------- Descent ---------- */
-const AMBER = '#ffd277', gold = () => TIERS[6].color;
-function recordDescent(r: DResult) {
-  D.rolls++; D.life += r.total; D.tiers[r.tier]++;
-  const fresh = new Set<string>(), setsBefore = completeSets(D.badges);
-  for (const b of r.earned) { if (!D.badges[b.name]) fresh.add(b.name); D.badges[b.name] = (D.badges[b.name] || 0) + 1; }
-  D.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size });
-  if (D.log.length > 300) D.log.length = 300;
-  const doneSets = SETS.filter(s => setDone(D.badges, s) === s.members.length && !setsBefore.has(s.name));
-  const k = String(r.d), had = !!D.best[k], best = !had || r.total > D.best[k].total;
-  if (best) D.best[k] = { n: r.n, total: r.total, tier: r.tier };
-  D.last = { n: r.n, d: r.d };
-  const before: Progress = { level: D.level, depth: D.depth, xp: D.xp }, g = gain(before, r.total);
-  D.level = g.p.level; D.depth = g.p.depth; D.xp = g.p.xp;
-  saveD();
-  return { fresh, best: best && had, before, events: g.events, ep: r.total, doneSets };
-}
-type DInfo = ReturnType<typeof recordDescent>;
-function showLvl(p: Progress, snap: boolean) { V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p), snap }; }
-async function finishDescent(r: DResult, speed: RunSpeed, preview: boolean) {
-  const info = preview ? null : recordDescent(r), instant = speed === 'instant';
-  if (!instant) Sound.music?.cue({ type: 'result', tier: r.tier, u: r.u, best: !!info?.best, fresh: info?.fresh.size ?? 0, sets: 0, firstTier: false, speed, preview });
-  V.haul = { rows: rows(byEpDesc(r), b => !!info?.fresh.has(b.name), false), outranked: r.outranked };
-  Scene.sink(r.u, instant ? 30 : 5);
-  tweenEP(r.total, instant || G.skip ? 0 : 120);
-  showFinal(r); celebrate(r, speed);
-  G.lastResult = r;
-  if (info) notifyDescent(r, info);
-  emit();
-  if (info) await climb(info, speed);
-  G.busy = false; V.rollLabel = 'Roll';
-  emit();
-  if (r.tier === 6 && !instant && !preview) await mythicCard(r);
-}
-function notifyDescent(r: DResult, info: DInfo) {
-  const rares = [...info.fresh].map(n => r.earned.find(b => b.name === n)!).filter(b => b.tier >= 2).sort((a, b) => b.ep - a.ep);
-  if (rares.length) { toast(`New ${BADGE_TIERS[rares[0].tier]} badge: ${rares[0].name}`); Sound.fresh(); }
-  else if (info.fresh.size >= 1) { toast(info.fresh.size === 1 ? `New badge: ${[...info.fresh][0]}` : `${info.fresh.size} new badges`); Sound.fresh(); }
-  if (info.best) toast(`New best at depth ${r.d}: ${fmt(r.total)} EP`);
-  info.doneSets.forEach(s => { toast(`Set complete: ${s.name}`); Sound.fanfareSet(); });
-  for (const e of info.events) {
-    if (e.type === 'digit') toast(`Reel ${e.depth} added: ${TIERS[e.depth - 1].zone}. +${opensAt(e.depth)} badges opened`);
-    if (e.type === 'max') toast('Level 30. Resurface is coming: trade this dive for Pressure and dive again faster');
-  }
-}
-/** The roll's EP climbs into the level bar, then each level-up plays in turn. Skip, or a hidden tab, jumps to the end. */
-let gainKey = 0;
-async function climb(info: DInfo, speed: RunSpeed) {
-  const T = speed === 'instant' ? null : DESCENT[speed], root = document.documentElement.style;
-  if (T) { root.setProperty('--climb-ms', T.climb + 'ms'); root.setProperty('--fill-ms', T.fill + 'ms'); root.setProperty('--enter-ms', T.enter + 'ms'); }
-  let p = info.before;
-  if (T && !G.skip) {
-    V.gain = { key: ++gainKey, ep: info.ep }; emit();
-    await wait(T.climb);
-    for (const e of info.events) {
-      if (G.skip) break;
-      showLvl({ ...p, xp: TABLE[p.level - 1].end }, false); emit();
-      await wait(T.fill);
-      if (G.skip) break;
-      if (e.type !== 'max') { p = { level: e.level, depth: e.depth, xp: TABLE[e.level - 1].start }; showLvl(p, true); }
-      await levelMoment(e, T);
-    }
-  }
-  if (Reel.count() !== reelsAt(D.depth)) { Reel.setCount(reelsAt(D.depth)); Reel.setNow(G.lastResult?.n ?? 0); }
-  V.reelDepth = D.depth;
-  V.gain = null; showLvl(D, !T || G.skip); emit();
-}
-async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
-  const lvl = $('lvl').getBoundingClientRect(), x = lvl.left + lvl.width / 2, y = lvl.top + lvl.height / 2;
-  if (e.type === 'level') {
-    flashText(`Level ${e.level}`, AMBER); bump('lvl'); Sound.fresh(); Sound.ping(4, 2);
-    FXs.burst(x, y, AMBER, 24, 3.5); Scene.ping(); emit();
-    await wait(T.level);
-  } else if (e.type === 'digit') {
-    const t = TIERS[e.depth - 1];
-    Reel.setCount(reelsAt(e.depth), true); Reel.setNow(G.lastResult?.n ?? 0); V.reelDepth = e.depth;
-    setTier(t.color); Reel.tint(t.color);
-    flashText(t.zone, t.color, true); bump('lvl');
-    Sound.plunge(); Sound.sonar(e.depth - .5, Math.min(6, e.depth + 1)); Sound.stinger(Math.min(5, e.depth));
-    const q = $('reels').getBoundingClientRect();
-    FXs.burst(q.left + q.width / 2, q.top + q.height / 2, t.color, 50 + e.depth * 12, 5 + e.depth); shake(2 + e.depth, 520);
-    Scene.sink(e.depth - 1, 4); Scene.ping(); emit();
-    await wait(T.digit);
-  } else {
-    flashText('Level 30', gold(), true); Sound.fanfareSet(); FXs.burst(x, y, gold(), 80, 7); shake(4, 500); Scene.ping(); emit();
-    await wait(T.digit);
-  }
+  if (V.mode === 'descent') Flow.play(); else play(randomRoll());
 }
 
 /* ---------- Modes and the resting display ---------- */
@@ -377,7 +298,7 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
 function rest() {
   V.now = null; V.gain = null; Reel.highlight(0, null);
   if (V.mode === 'classic') {
-    Reel.setCount(7); refreshStats();
+    Reel.setCount(7); refreshStats(); floorDepth = 0; V.xpline = null; V.ghost = null;
     const last = S.log[0];
     if (last) {
       const r = scoreRoll(last.n);
@@ -391,40 +312,12 @@ function rest() {
     }
     return;
   }
-  Reel.setCount(reelsAt(D.depth)); V.reelDepth = D.depth; refreshStats(); showLvl(D, true);
-  if (D.last) {
-    const r = scoreAt(D.last.n, D.last.d);
-    r.u = leadU(D.xp, D.depth); r.fm = Math.round(fathoms(r.u));
-    Reel.setNow(r.n); setHex(r.n); setEP(r.total); epShown = r.total; Scene.sink(r.u, 8); showFinal(r);
-    V.haulTitle = 'Last roll';
-    V.haul = { rows: rows(byEpDesc(r), () => false, false), outranked: r.outranked };
-  } else {
-    Reel.setNow(0); Reel.allOff(); setHex(null); setEP(0); epShown = 0; Scene.sink(leadU(D.xp, D.depth), 8);
-    setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
-    V.haulTitle = 'Descent'; V.haulCount = `Depth ${D.depth}`; V.haul = null;
-    V.stamp = { text: '', mythic: false, hit: 0 }; V.meta = { text: `One reel: 0 to ${fmt(sizeAt(D.depth) - 1)}. Level up to add the next.` };
-  }
+  Flow.rest();
 }
 export function setMode(m: Mode) {
   if (G.busy || V.finish || V.mode === m) return;
   V.mode = m; saveMode(m); rest(); emit();
 }
-export function wipeDescent() {
-  if (G.busy) return;
-  D = freshDescent(); saveDescentNow(D);
-  if (V.mode === 'descent') rest();
-  toast('Descent progress erased. Classic is untouched.');
-  emit();
-}
-/** Dev and tests: put Descent `into` EP into a level. */
-function jump(level: number, into = 0) {
-  if (G.busy) return;
-  const row = TABLE[Math.min(TABLE.length, Math.max(1, level)) - 1];
-  D.level = row.level; D.depth = row.depth; D.xp = row.start + Math.min(Math.max(0, into), row.req - 1); D.last = null; saveDescentNow(D);
-  if (V.mode === 'descent') rest();
-  emit();
-}
-
 /* ---------- Drawer and settings ---------- */
 export function openDrawer(tab: Tab) { V.drawer = { ...V.drawer, open: true, tab }; Sound.ui(); Sound.music?.cue({ type: 'drawer', open: true }); emit(); }
 export function closeDrawer() { V.drawer = { ...V.drawer, open: false }; Sound.ui(); Sound.music?.cue({ type: 'drawer', open: false }); emit(); }
@@ -432,7 +325,12 @@ export function setTab(tab: Tab, checkN?: number) { V.drawer = { ...V.drawer, ta
 export function setCheck(n: number | null) { V.drawer = { ...V.drawer, checkN: n }; emit(); }
 /** Replay a roll without recording it. In Descent, `depth` picks the depth it was rolled at. */
 export function watch(n: number, depth = 0) { closeDrawer(); setTimeout(() => play(n, { preview: true, depth }), 120); }
-export function setSpeed(v: Speed) { S.opts.speed = v; save(); emit(); }
+/** Set the speed for the current mode. Descent's is its own, and the Winch unlocks Fast and Turbo there. */
+export function setSpeed(v: Speed | 'turbo') {
+  if (V.mode === 'descent') return Flow.setSpeed(v);
+  if (v === 'turbo') return;
+  S.opts.speed = v; save(); emit();
+}
 export function toggleSound() { Sound.init(); S.opts.sound = !S.opts.sound; Sound.setVolume(); save(); emit(); }
 export function setOpt<K extends 'sound' | 'vol' | 'ambient' | 'musicVol' | 'effects'>(k: K, v: SaveState['opts'][K]) {
   S.opts[k] = v; Sound.init();
@@ -459,7 +357,7 @@ function onKeyDown(e: KeyboardEvent) {
     e.preventDefault(); $('btnRoll').classList.add('down'); Sound.init(); rollNext();
   } else if (e.key === 'm' || e.key === 'M') { $('btnSound').click(); }
   else if (!e.metaKey && !e.ctrlKey && !e.altKey && (Object.keys(HOTKEY) as Tab[]).some(k => HOTKEY[k] === e.key.toUpperCase() && tabsFor(V.mode).includes(k) && (openDrawer(k), true))) { /* opened */ }
-  else if (e.key >= '1' && e.key <= '2') { setSpeed((['show', 'fast'] as const)[+e.key - 1]); }
+  else if (e.key >= '1' && e.key <= (V.mode === 'descent' ? '3' : '2')) { setSpeed((['show', 'fast', 'turbo'] as const)[+e.key - 1]); }
 }
 function onKeyUp(e: KeyboardEvent) {
   const target = e.target as HTMLElement;
@@ -477,6 +375,11 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
   addEventListener('keyup', onKeyUp);
   // Background tabs throttle timers, so the music fades out and its clock stops while the page is hidden.
   document.addEventListener('visibilitychange', () => Sound.visibility());
+  initFlow({
+    V, G, emit, reduced, Reel, Scene, FX: FXs, Sound, $, wait, toast, flashText, bump, shake, setTier,
+    tweenEP, setEP: (v: number) => { setEP(v); epShown = v; }, setHex, scrambleHex, useFloors: (d: number) => { floorDepth = d; },
+    celebrate, showFinal, mythicCard, refreshStats, rows, nowKey: () => ++nowKey,
+  });
   const boot = () => {
     Reel.measure(); Scene.start();
     rest();
@@ -486,7 +389,10 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(boot); else boot();
   Object.assign(window, { MF: {
     play, scoreRoll, Sound, highlight, badgeMs, get state() { return S; }, get game() { return G; },
-    descent: { scoreAt, setMode, jump, levels: TABLE, get state() { return D; }, get mode() { return V.mode; } },
+    descent: {
+      scoreAt, setMode, jump: Flow.jump, give: Flow.give, buy: Flow.buy, levels: TABLE,
+      get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; },
+    },
   } });
 }
 export { ROLLS, MAX_ROLL, rollsBelow };
