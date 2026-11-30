@@ -3,7 +3,7 @@
    Every Pressure ever earned adds 2% to MULT forever, and Pressure held buys Hull nodes, which are kept
    forever too. Each branch's nodes come in order. Pure: reads and changes a DSave. */
 import { PACING } from './pacing';
-import { TABLE } from './levels';
+import { TABLE, LEVELS } from './levels';
 import { archive } from './perks';
 import { freshRun, hullHas, HULL_IDS, type DSave, type HullId, type Meta } from './state';
 
@@ -50,7 +50,7 @@ export const BRANCHES: Branch[] = [
     { id: 'depth2', name: `Start at depth ${H.depth[0]}`, what: `Each dive starts at level ${startLevel(H.depth[0])}, with ${H.depth[0]} reels` },
     { id: 'depth3', name: `Start at depth ${H.depth[1]}`, what: `Each dive starts at level ${startLevel(H.depth[1])}, with ${H.depth[1]} reels` },
     { id: 'selector', name: 'Depth selector', what: 'Roll at any depth this dive has opened, to hunt the badges that are common there' },
-    { id: 'trench', name: 'The Trench', what: 'Levels past 30', soon: true },
+    { id: 'trench', name: 'The Trench', what: `Levels go on past 30 (each ×${P.trench.growth} the last) and each pays +${P.trench.pressure} Pressure` },
   ] },
 ];
 function startLevel(d: number) { return (d - 1) * P.levelsPerDepth + 1; }
@@ -90,9 +90,20 @@ export function resurface(s: DSave) {
   const lic = keptLicences(s), mod = keptModule(s);
   m.carry = hullHas(m, 'carry') ? H.carry * (P.shop.sonar.per * old.shop.sonar + old.perks.luck) : 0;
   m.pressure += g; m.pressureEarned += g; m.dives++; m.last = null;
+  m.charters = Math.min(P.expedition.charters.max, m.charters + 1);
   const r = s.run = freshRun(), lv = startLevel(startDepth(m));
   r.level = lv; r.depth = startDepth(m); r.xp = TABLE[lv - 1].start;
   for (const n of lic) if (!r.licences.includes(n)) r.licences.push(n);
   if (mod) r.modules = [mod];
   return g;
+}
+
+/** The level cap: 30, or none with the Trench. */
+export const levelCap = (m: Meta) => hullHas(m, 'trench') ? Infinity : LEVELS;
+/** The shell prompt's title: a rank for Pressure ever earned @ the deepest zone reached. */
+export function rankOf(s: DSave) {
+  const m = s.meta, R = P.ranks;
+  const i = R.reduce((k, [, at], j) => m.pressureEarned >= at ? j : k, 0);
+  const deep = Math.max(s.run.depth, ...Object.keys(m.best).map(Number).filter(Number.isFinite));
+  return { rank: R[i][0], host: P.hosts[Math.min(P.hosts.length, Math.max(1, deep)) - 1], next: R[i + 1] ?? null };
 }

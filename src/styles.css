@@ -318,6 +318,19 @@ html[data-current=blackout] #scene { filter: brightness(.45) grayscale(.6); }
 .share .row { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; color: var(--dim); }
 .share p { margin: 0; color: var(--dim); }
 .dhud.daily .dmarks { letter-spacing: .15em; }
+.expd { margin-top: 18px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.expd:first-child { margin: 0 0 18px; padding: 0 0 10px; border-top: 0; border-bottom: 1px dashed var(--line); }
+.expd > p { color: var(--dim); }
+.expd .row { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-top: 10px; color: var(--ink); }
+.xshop { display: grid; gap: 2px; margin: 8px 0 4px; padding: 6px 10px 10px; background: var(--well); border-left: 2px solid var(--t2); }
+.xshop h4 { margin: 0 0 4px; font-weight: normal; font-size: 20px; color: var(--amber-hi); }
+.xshop h4 span { color: var(--dim); font-size: 16px; margin-left: 8px; }
+.xshop #xGo { justify-self: start; margin-top: 6px; }
+.node.poor .nm { color: var(--dim); }
+.chip.boss { color: var(--t3); border-color: var(--t3); }
+.prompt { color: var(--t2); }
+.prompt b { color: var(--amber); font-weight: normal; }
+
 .dhud.daily .dmarks .todo { color: var(--faint); }
 /* The Logbook of time away */
 .cmodal .lbook { justify-items: stretch; width: min(460px, 100%); }

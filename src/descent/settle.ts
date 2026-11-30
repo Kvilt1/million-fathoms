@@ -11,7 +11,7 @@ import { drawPick, type Rng } from './picks';
 import { grantCharges } from './holds';
 import { afterRoll, hookSalvage, type HookEvents } from './hooks';
 import { perk, masteryMult, hitsOf, CASINO } from './perks';
-import { archivistMult } from './prestige';
+import { archivistMult, levelCap } from './prestige';
 import { currentTerms, currentSalvage, tickCurrent } from './currents';
 import { sight } from './bestiary';
 import type { CurrentId } from './state';
@@ -39,6 +39,7 @@ export interface Breakdown {
   /** EP that mastery stars and the Casino perk added to the licensed paid EP */ boost: number;
   /** contracts this roll finished (already paid) */ contracts: Contract[];
   /** a current that started or ended after this roll */ current: { start: CurrentId | null; end: CurrentId | null };
+  /** Pressure paid by Trench levels this roll */ trench: number;
   /** the creature this roll showed: a first sighting, and the bestiary zone it completed */ beast: ReturnType<typeof sight>;
 }
 export interface Env { /** seconds of play since the last press, capped */ dt: number; /** draws pick cards and flotsam */ rng: Rng }
@@ -96,8 +97,11 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   run.salvage += salvage;
   const fever = run.fever, hooks = afterRoll(s, r.tier, { dt: env.dt, rng: env.rng });
   const current = tickCurrent(s, env.dt, env.rng), beast = sight(meta, r);
-  const before: Progress = { level: run.level, depth: run.depth, xp: run.xp }, g = gain(before, xp);
+  const before: Progress = { level: run.level, depth: run.depth, xp: run.xp }, g = gain(before, xp, levelCap(meta));
   run.level = g.p.level; run.depth = g.p.depth; run.xp = g.p.xp;
+  // each Trench level pays Pressure on the spot
+  const trench = g.events.filter(e => e.type === 'trench').length * PACING.trench.pressure;
+  meta.pressure += trench; meta.pressureEarned += trench;
   // every level-up queues a pick; the one that adds a reel offers rare modules
   let picks = 0;
   for (const e of g.events) if (e.type !== 'max') { run.picks.push(drawPick(s, e.type === 'digit' ? 'reel' : 'level', e.level, env.rng)); picks++; }
@@ -109,5 +113,5 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   const contracts = progressContracts(s, { tier: r.tier, earned: r.earned.map(b => b.name), fresh: fresh.size, xp, salvage, fever, roll: run.rolls });
   meta.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size, x: xp });
   if (meta.log.length > 300) meta.log.length = 300;
-  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets, hooks, boost: paidEp - rawEp, contracts, current, beast };
+  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets, hooks, boost: paidEp - rawEp, contracts, current, beast, trench };
 }

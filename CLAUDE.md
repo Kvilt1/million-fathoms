@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Million Fathoms is an offline arcade number game and an unofficial fan game based on RNGdle's scoring. You roll a number from 0 to 1,000,000, the roll earns badges for its digit patterns, and the score sets how deep a sounding lead sinks through seven ocean zones. That's **Classic** mode. **Descent** mode starts with one reel, turns badge EP into XP, and adds a reel every fifth level (see below). It's built with React 19, TypeScript and Vite. `vite-plugin-singlefile` bundles it into one self-contained HTML file that makes no network requests: scripts, CSS, the VT323 font and data are all inlined.
+Million Fathoms is an offline arcade number game and an unofficial fan game based on RNGdle's scoring. You roll a number from 0 to 1,000,000, the roll earns badges for its digit patterns, and the score sets how deep a sounding lead sinks through seven ocean zones. That's **Classic** mode. **Descent** mode wraps the same frozen scoring in a progression game. It starts with one reel and adds one every fifth level. It also has licences, modules and MULT, Salvage upgrades, Resurface prestige, the Daily Sounding, Expeditions, currents, a bestiary and the Trench (see below). It's built with React 19, TypeScript and Vite. `vite-plugin-singlefile` bundles it into one self-contained HTML file that makes no network requests: scripts, CSS, the VT323 font and data are all inlined.
 
 ## Commands
 
@@ -17,8 +17,9 @@ npm run test:rules                # every rule and every roll's score vs tests/b
 npm run test:highlights           # digit highlights on samples and on all 1,000,001 rolls
 npm run test:glyphs               # every badge maps to a valid 8x8 pixel glyph
 npm run test:music                # soundtrack patterns, key, progression and director scripts
-npm run test:descent              # Descent counts, depth 6 = Classic, levels, save (FULL=1: all rolls at depth 6)
+npm run test:descent              # Descent: counts, depth 6 = Classic, every system, save, the bot (FULL=1: all rolls at depth 6)
 npm run data:descent              # rebuild src/descent/data.json from the rules (~40 s)
+npm run sim:descent               # pacing bot: minutes to each Descent milestone over seeded dives
 SHOTS=shots npm run test:ui       # Playwright playthrough of the BUILT file (build first)
 ```
 
@@ -40,9 +41,34 @@ SHOTS=shots npm run test:ui       # Playwright playthrough of the BUILT file (bu
 - Depth d (1 to 6) is the number of reels. Depths 1 to 5 roll 0 to 10^d − 1; depth 6 rolls Classic's 0 to 1,000,000 and shows a seventh, dimmed carry reel. The rules score `String(n)` with no padding, exactly as in Classic, so 7 at depth 3 is "7" (Single Digit), and the reels dim the leading zeros so highlights stay aligned.
 - `data.json` (built by `scripts/descent-data.ts`) holds count_d and EP_d = round(100 × size / count_d) for every badge at every depth, plus each depth's total distribution and median/mean. Depth 6 copies Classic's EP table, which pays Power of Seven and Power of Five slightly off the formula, so depth 6 scores every roll exactly like Classic; the script and `test:descent` check that. Rerun `data:descent` if the rules or Classic EP ever change.
 - `score.ts`: `scoreAt(n, d)` returns Classic's `Result` shape plus `d`. Tiers come from the roll's percentile within the depth, cut like Classic's floors (depth 6 reproduces them). Badges with count_d = 0 are "deeper".
-- `pacing.ts` is the only place for pacing numbers. `levels.ts` builds 30 levels from it (5 per depth, requirement = target rolls × median EP per roll); `gain()` returns chained level events, a `digit` event on leaving levels 5, 10, 15, 20 and 25, and `max` after level 30. Over many rolls EP averages toward the mean, so levels clear faster than their target; the dev Level table (`#dev` in the URL, or the dev server) shows targets, rolls at the mean and a simulated median.
-- `save.ts`: key `million-fathoms-descent-v1` (depth, level, XP, rolls, best per depth, badges found, last roll); the chosen mode is under `million-fathoms-mode`. Settings (`S.opts`) are shared with Classic.
-- The controller branches on `V.mode`: `play()` scores with `scoreAt`, the reveal takes per-mode `RevealRules`, and `finishDescent()`/`climb()` animate the EP into the bar and play each level-up and digit-up (timings in `DESCENT` in `timing.ts`). `rest()` draws the resting console for either mode. `window.MF.descent` exposes `scoreAt`, `setMode`, `jump(level, into)`, `levels` and `state` for tests.
+- `pacing.ts` is the only place for pacing numbers, and `timing.ts` the only place for Descent timings (`DREVEAL`, `DESCENT`, `AUTO`, `CRATE`).
+- `levels.ts` builds 30 levels (requirement = levelBase × levelGrowth^(L−1)). `rowAt()` extends past 30 for the Trench, where each level is ×1.25 the last. `gain(p, xp, cap)` returns chained `level`, `digit` (on leaving levels 5, 10, 15, 20 and 25), `trench` and `max` events.
+- **Descent 2.0.** The core is pure, with no DOM, and randomness is passed in (`Rng`/`Dice`), so `test:descent` and the pacing bot (`bot.ts`, `npm run sim:descent`, and the `#dev` Level table) run the same code as the game.
+  - `state.ts` splits the save into `run` (one dive; reset by Resurface), `meta` (kept forever) and `opts`.
+  - `settle.ts`: `settleRoll()` turns a roll into a `Breakdown`: XP = licensed paid EP × MULT, where MULT = (1 + Σadd) × Πmul. It also covers Salvage, Nodules, hooks, currents, the bestiary, level-ups and picks, contracts and Trench Pressure.
+  - `sounding.ts`: `chooseNumber()` handles Luck (best of N), holds, pity and bonus soundings.
+  - `economy.ts`: Salvage, the Winch Room shop, licences and speeds.
+  - `modules.ts` and `picks.ts`: the Rig, plus level-up and reel picks.
+  - `holds.ts`: Holds and Mulligans.
+  - `hooks.ts`: bonus soundings, pity, Fever, flotsam crates, tonics and near misses.
+  - `perks.ts` and `contracts.ts`: set perks, mastery, the Archive and contracts.
+  - `prestige.ts`: Resurface (Pressure = floor(∛(run XP ÷ 10^6))), the Hull tree, `levelCap()` and `rankOf()` (the shell prompt's `rank@zone`).
+  - `offline.ts`: the Auto-sounder's time away, the Logbook and slack water.
+  - `daily.ts`: the Daily Sounding, seeded by UTC date (mulberry32), with streaks and the share line.
+  - `expedition.ts`: charters, oxygen, quotas ×1.6, the gear shop, and the Kraken and Crush Depth bosses.
+  - `currents.ts`: five 90-second currents on play time.
+  - `bestiary.ts`: 30 creatures, 5 per zone; a full zone grants a perk.
+- `save.ts`: key `million-fathoms-descent-v2`. A v1 save (`million-fathoms-descent-v1`) is converted once into starting Pressure and is never deleted. `parseDescent()` repairs every field, so add repair for anything new. The chosen mode is under `million-fathoms-mode`, and settings (`S.opts`) are shared with Classic, except Descent's own speed (`show | fast | turbo`, unlocked by the Winch).
+- `flow.ts` is Descent's imperative controller. It gets the engines through `Stage`/`initFlow` (no import cycle) and handles:
+  - `play()` → `settleRoll` → `reveal()` (per-rarity, unknown signals for unlicensed badges, Blackout masking), then `tick()` (modules fire), `finish()` and `climb()`
+  - picks, holds and Mulligans, crates and the Auto-sounder
+  - sessions: `V.session` is `'daily'` or `'exp'`, which takes over the console and pays nothing into the dive (`soundSession()`).
+  `rest()` draws the resting console. `give({...})` sets up any state for tests.
+- `window.MF.descent` exposes `scoreAt`, `setMode`, `jump`, `levels`, `state`, `last` (the last Breakdown), `give`, `choose`, `lock`, `mulligan`, `resurface`, `hull`, `away`, `daily {...}`, `exp {...}` and more. `test_ui.js` depends on them.
+- Descent tabs and keys:
+  - Tabs: Winch Room W, Rig R, Contracts K, Hull U, Dives D (the Daily and Expeditions), Log L, Badges B, Sets S (with the bestiary), How H, Settings O.
+  - Keys: A for the Auto-sounder, G for a Mulligan, C to open a crate, P for a waiting pick, Shift+1 to Shift+7 (or clicking a reel) to lock a reel, and Esc to leave a session.
+- Over many rolls XP averages toward the mean, so levels clear faster than a median estimate. Retune with the bot, which `test:descent` holds to broad bands (first Resurface within 30 to 90 minutes).
 
 **State and rendering.** `src/game/controller.ts` is the game loop and holds all mutable state. React doesn't own the game state:
 - `S` is the saved state (`save.ts`, localStorage key `million-fathoms-v1`, kept compatible with the original save shape). `V` is the view model React renders. `G` holds runtime flags (busy, skip, preview).

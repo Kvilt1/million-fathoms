@@ -45,7 +45,7 @@ export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: stri
 export type NowView = { key: number; b: Badge; isNew: boolean; style: HLStyle; unknown?: boolean } | { key: number; outranked: Badge[] };
 export type FinishView = { r: Result };
 /** The Descent level bar as shown, which can lag the save while EP climbs in. `snap` skips the fill transition. */
-export interface LevelView { level: number; depth: number; have: number; need: number; maxed: boolean; snap: boolean }
+export interface LevelView { level: number; depth: number; have: number; need: number; maxed: boolean; snap: boolean; /** the Trench is open */ trench?: boolean }
 export interface View {
   mode: Mode; lvl: LevelView; gain: { key: number; xp: number } | null;
   /** Descent: the HUD's shown values, the last roll's XP line, and Sonar's rejected numbers */ dh: DHud; xpline: XpLine | null; ghost: string | null;
@@ -53,7 +53,7 @@ export interface View {
   /** Descent: the near-miss line, the open flotsam crate, and a counter that drops a new crate down the scene */ near: string | null; crate: CrateView | null; drop: number;
   /** Descent: the depth the reels are showing, which a replay of an older roll can change */ reelDepth: number;
   /** Descent: whether the Auto-sounder is running, and the Logbook of time away */ auto: boolean; logbook: Logbook | null;
-  /** Descent: a session that takes over the console (the Daily Sounding) */ session: 'daily' | null;
+  /** Descent: a session that takes over the console (the Daily Sounding, an Expedition) */ session: 'daily' | 'exp' | null;
   haulTitle: string; haulCount: string;
   haul: null | { rows: HaulRow[]; outranked: Badge[] };
   stamp: { text: string; mythic: boolean; hit: number };
@@ -298,7 +298,7 @@ function flashZone(t: number) { flashText(TIERS[t].zone, TIERS[t].color); }
 export function rollNext() {
   if (G.busy) { if (V.mull) { Flow.keep(); return; } if (!G.skip) Sound.music?.cue({ type: 'skip' }); G.skip = true; if (G.wake) G.wake(); return; }
   if (V.finish || V.drawer.open || V.pickOpen || V.crate || (V.logbook && V.mode === 'descent')) return;
-  if (V.mode !== 'descent') play(randomRoll()); else if (V.session === 'daily') Flow.playDaily(); else Flow.play();
+  if (V.mode !== 'descent') play(randomRoll()); else if (V.session === 'daily') Flow.playDaily(); else if (V.session === 'exp') Flow.playExp(); else Flow.play();
 }
 
 /* ---------- Modes and the resting display ---------- */
@@ -324,7 +324,7 @@ function rest() {
 }
 export function setMode(m: Mode) {
   if (G.busy || V.finish || V.mode === m) return;
-  if (m === 'classic') Flow.leaveDaily();
+  if (m === 'classic') Flow.leaveSession();
   V.mode = m; saveMode(m); if (m === 'classic') { document.documentElement.classList.remove('fever'); Flow.setAuto(false); } rest(); emit();
 }
 /* ---------- Drawer and settings ---------- */
@@ -362,7 +362,7 @@ function onKeyDown(e: KeyboardEvent) {
   if (V.pickOpen && !open && !fin) { Flow.pickKey(e); return; }
   if (V.crate && !open && !fin) { Flow.crateKey(e); return; }
   if (V.logbook && V.mode === 'descent' && !open && !fin) { if ([' ', 'Enter', 'Escape'].includes(e.key)) { e.preventDefault(); Flow.closeLogbook(); } return; }
-  if (e.key === 'Escape') { if (open) closeDrawer(); else if (fin) document.getElementById('fClose')?.click(); else if (V.session && V.mode === 'descent') Flow.leaveDaily(); return; }
+  if (e.key === 'Escape') { if (open) closeDrawer(); else if (fin) document.getElementById('fClose')?.click(); else if (V.session && V.mode === 'descent') Flow.leaveSession(); return; }
   if (open || fin) return;
   if (e.key === ' ' || e.key === 'Enter') {
     if (target.tagName === 'BUTTON' && target.id !== 'btnRoll' && e.key === 'Enter') return;
@@ -411,6 +411,7 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
       choose: Flow.choose, openPick: Flow.openPick, rigBuy: Flow.rigBuy, rigSlot: Flow.rigSlot, rigToggle: Flow.rigToggle,
       lock: Flow.lockReel, mulligan: Flow.mulligan, keep: Flow.keep, get mull() { return V.mull; },
       crate: Flow.crate, get near() { return V.near; }, rerollContract: Flow.rerollC,
+      exp: { start: Flow.startExpedition, leave: Flow.leaveExp, play: Flow.playExp, buy: Flow.expBuy, go: Flow.expGo, surface: Flow.surfaceExp, get state() { return D.meta.exp; } },
       daily: { start: Flow.startDaily, leave: Flow.leaveDaily, play: Flow.playDaily, pin: Flow.pinDay, get page() { return D.meta.daily; } },
       resurface: Flow.resurface, hull: Flow.hullBuy, setAt: Flow.setAt, setAuto: Flow.setAuto, away: Flow.returned, get logbook() { return V.logbook; }, get auto() { return V.auto; },
       get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; }, get last() { return Flow.last; },

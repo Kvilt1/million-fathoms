@@ -6,10 +6,12 @@ import { TIERS, BADGE_TIERS, BY_NAME, fmt, fathoms, badgeColor, type Badge } fro
 import { highlight } from '../game/highlights';
 import { REELS, TENSE, DESCENT, dHold, dCount, dReveal, type DSpeed, type RunSpeed } from '../game/timing';
 import { scoreAt, tierAt, rollAt, reelsAt, sizeAt, opensAt, type DResult } from './score';
-import { TABLE, LEVELS, bar, maxed, leadU, type LevelEvent, type Progress } from './levels';
+import { TABLE, LEVELS, bar, maxed, leadU, rowAt, trenchOf, trenchFm, type LevelEvent, type Progress } from './levels';
 import { loadDescent, saveDescent, saveDescentNow, migrated } from './save';
 import { freshSave, hullHas, diveAt, type DSave, type ShopId, type HullId } from './state';
-import { resurface as resurfaceD, resurfaceGain, buyHull, NODE, hullCost } from './prestige';
+import { resurface as resurfaceD, resurfaceGain, buyHull, NODE, hullCost, levelCap } from './prestige';
+import { startExp, drawExp, recordExp, endExp, buyGear, leaveShop, quotaOf, progressOf, activeBoss, clearedOf, BOSS } from './expedition';
+import type { GearId, ExpEnd } from './state';
 import { away, autoEvery, type Logbook } from './offline';
 import { CURRENTS } from './currents';
 import { BEAST } from './bestiary';
@@ -80,10 +82,11 @@ export function syncHud() {
   };
   st.V.dh.luck = luckNow(D);
   document.documentElement.classList.toggle('fever', st.V.mode === 'descent' && D.run.fever);
-  const cur = st.V.mode === 'descent' && st.V.session !== 'daily' ? D.run.current : null;
+  const cur = st.V.mode === 'descent' && !st.V.session ? D.run.current : null;
   if (cur) document.documentElement.dataset.current = cur; else delete document.documentElement.dataset.current;
 }
-function showLvl(p: Progress, snap: boolean) { st.V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p), snap }; }
+const trenchOn = () => hullHas(D.meta, 'trench');
+function showLvl(p: Progress, snap: boolean) { st.V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p, levelCap(D.meta)), snap, trench: trenchOn() }; }
 const ghostLine = (s: Sounding) => [s.forced ? 'pity: a guaranteed Epic' : '', s.ghosts.length ? `sonar kept ${fmt(s.n)} over ${s.ghosts.slice(0, 4).map(g => fmt(g.n)).join(', ')}${s.ghosts.length > 4 ? ` +${s.ghosts.length - 4}` : ''}` : ''].filter(Boolean).join(' · ') || null;
 /** 1 digit from Palindrome (+50,025): 12_221. Only for licensed Rare+ badges, and honest: the neighbour's true EP. */
 function nearLine(b: Breakdown) {
@@ -136,7 +139,7 @@ export async function play(force: number | null = null, { preview = false, depth
   const b = settleRoll(preview ? structuredClone(D) : D, r, { dt, rng: LIVE.rng });
   if (!preview) last = b;
   // The lead sinks with the XP the roll pays, so unknown signals don't move it.
-  const zoneOf = (paid: number) => leadU(b.before.xp + (preview ? 0 : paid * b.mult), preview ? d : b.before.depth);
+  const zoneOf = (paid: number) => leadU(b.before.xp + (preview ? 0 : paid * b.mult), preview ? d : b.before.depth, trenchOn());
   r.u = zoneOf(b.base); r.fm = Math.round(fathoms(r.u));
 
   if (speed === 'instant') {
@@ -288,7 +291,8 @@ function notify(b: Breakdown) {
   if (b.beast?.done) { st.toast(`Zone complete: ${TIERS[b.beast.done - 1].zone}. ${PACING.bestiary.perks[b.beast.done - 1].text}, for good`); Sound.fanfareSet(); }
   for (const e of b.events) {
     if (e.type === 'digit') st.toast(`Reel ${e.depth} added: ${TIERS[e.depth - 1].zone}. +${opensAt(e.depth)} badges opened`);
-    if (e.type === 'max') st.toast(`Level ${LEVELS}: the dive is as deep as it goes. Resurface (U) to turn it into Pressure`);
+    if (e.type === 'max') st.toast(`Level ${LEVELS}: the dive is as deep as it goes. Resurface (U) to turn it into Pressure${hullHas(D.meta, 'trench') ? '' : ', or open the Trench in the Hull'}`);
+    if (e.type === 'trench') st.toast(`Trench ${trenchOf(e.level)}: ${fmt(trenchFm(e.level))} fathoms. +${PACING.trench.pressure} Pressure`);
   }
 }
 
@@ -304,10 +308,10 @@ async function climb(b: Breakdown, speed: RunSpeed) {
     await st.wait(T.climb);
     for (const e of b.events) {
       if (G.skip) break;
-      showLvl({ ...p, xp: TABLE[p.level - 1].end }, false); st.emit();
+      showLvl({ ...p, xp: rowAt(p.level).end }, false); st.emit();
       await st.wait(T.fill);
       if (G.skip) break;
-      if (e.type !== 'max') { p = { level: e.level, depth: e.depth, xp: TABLE[e.level - 1].start }; showLvl(p, true); }
+      if (e.type !== 'max') { p = { level: e.level, depth: e.depth, xp: rowAt(e.level).start }; showLvl(p, true); }
       await levelMoment(e, T);
     }
   }
@@ -334,6 +338,11 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
     FX.burst(q.left + q.width / 2, q.top + q.height / 2, t.color, 50 + e.depth * 12, 5 + e.depth); st.shake(2 + e.depth, 520);
     Scene.sink(e.depth - 1, 4); Scene.ping(); st.emit();
     await st.wait(T.digit);
+  } else if (e.type === 'trench') {
+    const t = TIERS[6];
+    st.flashText(`Trench ${trenchOf(e.level)}`, t.color, true); st.bump('lvl');
+    Sound.plunge(); Sound.sonar(6.5, 6); FX.burst(x, y, t.color, 40, 5); st.shake(2.5, 400); Scene.ping(); st.emit();
+    await st.wait(T.level);
   } else {
     st.flashText(`Level ${LEVELS}`, gold(), true); Sound.fanfareSet(); FX.burst(x, y, gold(), 80, 7); st.shake(4, 500); Scene.ping(); st.emit();
     await st.wait(T.digit);
@@ -341,8 +350,9 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
 }
 
 /* ---------- The resting console ---------- */
-export function rest() {
+export function rest(): void {
   if (st.V.session === 'daily') return restDaily();
+  if (st.V.session === 'exp') return restExp();
   const { V, Reel, Scene } = st;
   V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; V.near = null; Reel.highlight(0, null);
   fillContracts(D, LIVE.rng, typicalXp(D));
@@ -353,14 +363,14 @@ export function rest() {
   const last = D.meta.last && D.meta.last.d <= at ? D.meta.last : null;
   if (last) {
     const r = scoreAt(last.n, last.d);
-    r.u = leadU(D.run.xp, D.run.depth); r.fm = Math.round(fathoms(r.u));
+    r.u = leadU(D.run.xp, D.run.depth, trenchOn()); r.fm = trenchOf(D.run.level) && trenchOn() ? trenchFm(D.run.level) : Math.round(fathoms(r.u));
     st.useFloors(r.d);
     Reel.setNow(r.n); st.setHex(r.n); st.setEP(r.total); Scene.sink(r.u, 8); st.showFinal(r);
     V.haulTitle = 'Last roll';
     V.haul = { rows: st.rows(byEpDesc(r), () => false, false, x => !isLicensed(D, x.name)), outranked: r.outranked };
   } else {
     st.useFloors(at);
-    Reel.setNow(0); Reel.allOff(); st.setHex(null); st.setEP(0); Scene.sink(leadU(D.run.xp, D.run.depth), 8);
+    Reel.setNow(0); Reel.allOff(); st.setHex(null); st.setEP(0); Scene.sink(leadU(D.run.xp, D.run.depth, trenchOn()), 8);
     st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
     V.haulTitle = 'Descent'; V.haulCount = `Depth ${at}`; V.haul = null;
     V.stamp = { text: '', mythic: false, hit: 0 }; V.meta = { text: at < D.run.depth ? `Rolling at depth ${at}: 0 to ${fmt(sizeAt(at) - 1)}.` : `${at === 1 ? 'One reel' : `${at} reels`}: 0 to ${fmt(sizeAt(at) - 1)}. Level up to add the next.` };
@@ -393,6 +403,7 @@ export function lockReel(i: number) {
   const { G, V, Sound } = st;
   if (G.busy || V.pickOpen || V.mode !== 'descent') return false;
   if (V.session === 'daily') return lockDaily(i);
+  if (V.session === 'exp') { st.toast('Expeditions have no Holds'); st.emit(); return false; }
   const d = diveAt(D), pos = lockPos(d, i);
   if (pos < 0) { st.toast('The carry reel never holds'); st.emit(); return false; }
   if (!toggleLock(D, pos)) {
@@ -569,6 +580,36 @@ export function returned(seconds: number): Logbook | null {
 }
 export function closeLogbook() { st.V.logbook = null; st.emit(); }
 
+/* ---------- Sessions: the Daily Sounding and Expeditions ---------- */
+/** A session roll: the spin, the full reveal of every badge (all licensed, plain EP) and the result. Nothing
+    is paid into the dive. */
+async function soundSession(r: DResult, speed: RunSpeed, title: string, text: string) {
+  const { V, G, Reel, Scene, Sound } = st, n = r.n, d = r.d;
+  st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
+  V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip'; V.haulTitle = title; V.haulCount = '';
+  V.stamp = { text: '', mythic: false, hit: 0 }; V.xpline = null; V.ghost = null; V.near = null;
+  const b = { r, lic: new Set(r.paid.map(x => x.name)), fresh: new Set<string>() };
+  if (speed !== 'instant') {
+    V.haul = { rows: [], outranked: [] }; st.tweenEP(0, 0);
+    V.meta = { text }; st.emit();
+    Scene.sink(d - 1, speed === 'show' ? 7 : 16);
+    if (speed === 'show') Sound.press();
+    Sound.music?.cue({ type: 'press', speed: musicSpeed(speed) });
+    const cfg = REELS[speed];
+    st.scrambleHex(sizeAt(d));
+    await Reel.spin(n, { spinMs: cfg.spin, stagger: cfg.stagger, tense: speed === 'show' ? TENSE[r.tier] : 0, skip: () => G.skip });
+    st.setHex(n);
+    Scene.sink(d - 1 + .05, 6); if (speed === 'show' && !G.skip) Sound.plunge();
+    await reveal(b, speed, () => r.u);
+    Reel.highlight(n, null); V.now = null;
+    if (G.skip) st.tweenEP(r.total, 0);
+  } else { Reel.setNow(n); st.setHex(n); }
+  if (speed !== 'instant') Sound.music?.cue({ type: 'result', tier: r.tier, u: r.u, best: false, fresh: 0, sets: 0, firstTier: false, speed: musicSpeed(speed), preview: true });
+  V.haul = { rows: st.rows(byEpDesc(r), () => false, false), outranked: r.outranked };
+  Scene.sink(r.u, speed === 'instant' ? 30 : 5); st.tweenEP(r.total, speed === 'instant' || G.skip ? 0 : 120);
+  st.showFinal(r); st.celebrate(r, speed);
+}
+
 /* ---------- The Daily Sounding ---------- */
 /** Today's day number; tests can pin it. */
 let dayPin: number | null = null;
@@ -621,7 +662,7 @@ function lockDaily(i: number) {
 }
 /** Sound the next daily number with the full reveal. Plain EP, every badge licensed, nothing paid into the dive. */
 export async function playDaily() {
-  const { V, G, Reel, Scene, Sound } = st;
+  const { V, G, Reel, Sound } = st;
   if (G.busy || V.session !== 'daily') return;
   syncDay(D, today());
   if (dailyDone(D)) { leaveDaily(); st.openDrawer('dives'); return; }
@@ -629,29 +670,7 @@ export async function playDaily() {
   const { n, held } = drawDaily(D), r = scoreAt(n, 6), i = D.meta.daily.rolls.length;
   Reel.setHeld(held ? held.split('').map((c, k) => [reelOf(6, k), c !== '_'] as const).reduce<boolean[]>((m, [k, v]) => { m[k] = v; return m; }, []) : []);
   const speed: RunSpeed = document.hidden ? 'instant' : speedOf(D);
-  st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
-  V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip'; V.haulTitle = `Daily #${D.meta.daily.no} · ${i + 1}/${PACING.daily.rolls}`; V.haulCount = '';
-  V.stamp = { text: '', mythic: false, hit: 0 }; V.xpline = null; V.ghost = null; V.near = null;
-  const b = { r, lic: new Set(r.paid.map(x => x.name)), fresh: new Set<string>() };
-  if (speed !== 'instant') {
-    V.haul = { rows: [], outranked: [] }; st.tweenEP(0, 0);
-    V.meta = { text: held ? `Holding ${held.replace(/_/g, '?')}...` : `Daily sounding ${i + 1} of ${PACING.daily.rolls}...` }; st.emit();
-    Scene.sink(5, speed === 'show' ? 7 : 16);
-    if (speed === 'show') Sound.press();
-    Sound.music?.cue({ type: 'press', speed: musicSpeed(speed) });
-    const cfg = REELS[speed];
-    st.scrambleHex(sizeAt(6));
-    await Reel.spin(n, { spinMs: cfg.spin, stagger: cfg.stagger, tense: speed === 'show' ? TENSE[r.tier] : 0, skip: () => G.skip });
-    st.setHex(n);
-    Scene.sink(5.05, 6); if (speed === 'show' && !G.skip) Sound.plunge();
-    await reveal(b, speed, () => r.u);
-    Reel.highlight(n, null); V.now = null;
-    if (G.skip) st.tweenEP(r.total, 0);
-  } else { Reel.setNow(n); st.setHex(n); }
-  if (speed !== 'instant') Sound.music?.cue({ type: 'result', tier: r.tier, u: r.u, best: false, fresh: 0, sets: 0, firstTier: false, speed: musicSpeed(speed), preview: true });
-  V.haul = { rows: st.rows(byEpDesc(r), () => false, false), outranked: r.outranked };
-  Scene.sink(r.u, speed === 'instant' ? 30 : 5); st.tweenEP(r.total, speed === 'instant' || G.skip ? 0 : 120);
-  st.showFinal(r); st.celebrate(r, speed);
+  await soundSession(r, speed, `Daily #${D.meta.daily.no} · ${i + 1}/${PACING.daily.rolls}`, held ? `Holding ${held.replace(/_/g, '?')}...` : `Daily sounding ${i + 1} of ${PACING.daily.rolls}...`);
   const rw = recordDaily(D, r, held, LIVE.rng);
   saveDescentNow(D);
   V.haulTitle = `Daily #${D.meta.daily.no} · ${i + 1}/${PACING.daily.rolls}`;
@@ -668,6 +687,92 @@ function dailyFinished(rw: DailyReward) {
   st.V.session = null; syncHud(); rest();
   st.openDrawer('dives');
 }
+
+/* ---------- Expeditions ---------- */
+/** Start an Expedition with a charter, or go back to the one under way: the console turns to its depth. */
+export function startExpedition() {
+  const { V, G } = st;
+  if (G.busy || V.mode !== 'descent' || V.session === 'daily') return false;
+  if (!D.meta.exp) {
+    if (!startExp(D)) { st.toast('No charter: each Resurface earns one'); st.emit(); return false; }
+    saveD(); st.Sound.stinger(2);
+  }
+  if (D.meta.exp!.shop) { st.openDrawer('dives'); return false; }
+  if (V.drawer.open) st.closeDrawer();
+  V.session = 'exp'; st.Reel.setHeld([]); rest(); st.emit();
+  return true;
+}
+/** Back to the dive; the Expedition waits. */
+export function leaveExp() {
+  if (st.G.busy || st.V.session !== 'exp') return false;
+  st.V.session = null; rest(); st.emit();
+  return true;
+}
+/** Leave whichever session is running (Esc, or switching to Classic). */
+export const leaveSession = () => st.V.session === 'exp' ? leaveExp() : leaveDaily();
+function restExp(): void {
+  const { V, Reel, Scene } = st, e = D.meta.exp;
+  if (!e) { V.session = null; rest(); return; }
+  V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; V.near = null; Reel.highlight(0, null);
+  Reel.setCount(reelsAt(e.depth)); V.reelDepth = e.depth; st.useFloors(e.depth); syncHud();
+  Reel.setNow(0); Reel.allOff(); st.setHex(null); st.setEP(0); Scene.sink(e.depth - 1, 8);
+  st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0; V.haul = null;
+  V.stamp = { text: '', mythic: false, hit: 0 };
+  V.haulTitle = `Expedition · checkpoint ${e.cp}`; V.haulCount = `${e.o2} O2`;
+  const boss = activeBoss(e);
+  V.meta = { text: `Checkpoint ${e.cp} at depth ${e.depth}: ${fmt(quotaOf(e.cp, e.depth))} EP with ${e.o2} oxygen.${boss ? ` Boss: ${BOSS[boss].name} ${BOSS[boss].what}.` : ''} Esc goes back to the dive.` };
+}
+/** Sound the next Expedition number. Clearing a checkpoint opens the gear shop; running out of air ends it. */
+export async function playExp() {
+  const { V, G, Sound } = st, e = D.meta.exp;
+  if (G.busy || V.session !== 'exp') return;
+  if (!e) { leaveExp(); return; }
+  if (e.shop) { st.toast('The shop is open: buy gear, then Continue'); st.openDrawer('dives'); st.emit(); return; }
+  G.busy = true; G.skip = false; G.preview = true; Sound.init();
+  const r = drawExp(e, LIVE.rng), cp = e.cp, quota = quotaOf(e.cp, e.depth);
+  const speed: RunSpeed = document.hidden ? 'instant' : speedOf(D);
+  await soundSession(r, speed, `Expedition · checkpoint ${cp}`, `Checkpoint ${cp}: ${fmt(progressOf(e))} / ${fmt(quota)} EP...`);
+  const stp = recordExp(D, r)!;
+  saveDescentNow(D);
+  G.busy = false; G.preview = false; V.rollLabel = 'Roll'; G.lastResult = r;
+  if (stp.boss === 'crush' && !stp.pay) st.toast('Crush Depth: a Trash or Common roll pays nothing');
+  const x = D.meta.exp;
+  if (x) { V.haulCount = `${x.o2} O2`; V.meta = { text: stp.cleared ? `Checkpoint ${cp} cleared.` : `Checkpoint ${cp}: ${fmt(progressOf(x))} / ${fmt(quota)} EP · ${x.o2} oxygen left.` }; }
+  syncHud(); st.emit();
+  if (r.tier === 6 && speed !== 'instant') await st.mythicCard(r);
+  if (stp.cleared && x) {
+    st.toast(`Checkpoint ${cp} cleared: +${stp.scrip} Scrip, +${PACING.expedition.refill} oxygen${x.depth > r.d ? `, reel ${x.depth}` : ''}. The gear shop is open`);
+    Sound.fanfareSet(); st.openDrawer('dives');
+  } else if (stp.end) expEnded(stp.end);
+}
+/** Surface early: end the Expedition and collect for the checkpoints cleared. */
+export function surfaceExp() {
+  if (st.G.busy || !D.meta.exp) return null;
+  const end = endExp(D); saveDescentNow(D);
+  if (end) expEnded(end);
+  return end;
+}
+function expEnded(end: ExpEnd) {
+  st.toast(`Expedition over: ${end.cleared} checkpoint${end.cleared === 1 ? '' : 's'} cleared. +${end.pressure} Pressure, +${end.nodules} Nodules`);
+  st.Sound.sonar(.5, 2);
+  st.V.session = null; syncHud(); rest();
+  st.openDrawer('dives'); st.emit();
+}
+/** Buy gear in the shop between checkpoints. */
+export function expBuy(id: GearId) {
+  if (!buyGear(D, id)) { st.toast(D.meta.exp?.shop ? 'Not enough Scrip' : 'The shop opens between checkpoints'); st.emit(); return false; }
+  st.Sound.ui(); saveD(); syncHud(); st.emit();
+  return true;
+}
+/** Leave the shop for the next checkpoint. */
+export function expGo() {
+  if (st.G.busy || !leaveShop(D)) return false;
+  saveD();
+  if (st.V.drawer.open) st.closeDrawer();
+  st.V.session = 'exp'; rest(); st.emit();
+  return true;
+}
+export { clearedOf };
 
 /** Pick a Descent speed; one the Winch hasn't unlocked yet is refused. */
 export function setSpeed(v: DSpeed) {
@@ -692,7 +797,7 @@ export function jump(level: number, into = 0) {
   st.emit();
 }
 /** Dev and tests: hand out currencies and upgrades. */
-export function give(o: { hull?: HullId[]; slack?: number; seen?: number; salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number; bonusIn?: number; pity?: number; heat?: number; fever?: boolean; crates?: number; tonics?: Partial<Record<TonicId, number>>; current?: CurrentId | null; curLeft?: number; curIn?: number; beasts?: Record<string, number> }) {
+export function give(o: { hull?: HullId[]; slack?: number; seen?: number; salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number; bonusIn?: number; pity?: number; heat?: number; fever?: boolean; crates?: number; tonics?: Partial<Record<TonicId, number>>; current?: CurrentId | null; curLeft?: number; curIn?: number; beasts?: Record<string, number>; charters?: number }) {
   if (o.hull) for (const id of o.hull) if (NODE[id] && !D.meta.hull.includes(id)) D.meta.hull.push(id);
   if (o.slack != null) D.meta.slack = o.slack;
   // hook counters set exact values (for tests)
@@ -710,6 +815,7 @@ export function give(o: { hull?: HullId[]; slack?: number; seen?: number; salvag
   if (o.current !== undefined) { D.run.current = o.current; D.run.curLeft = o.current ? (o.curLeft ?? PACING.currents.dur) : 0; }
   if (o.curIn !== undefined) D.run.curIn = o.curIn;
   if (o.beasts) Object.assign(D.meta.beasts, o.beasts);
+  if (o.charters != null) D.meta.charters = Math.max(0, Math.min(PACING.expedition.charters.max, o.charters));
   if (o.modules) { D.run.modules = o.modules.filter(id => MOD[id]).slice(0, slotsOf(D)); D.run.stash = D.run.stash.filter(id => !D.run.modules.includes(id)); }
   if (o.licences) (o.licences === 'all' ? [...BY_NAME.keys()] : o.licences).forEach(n => BY_NAME.has(n) && grantLicence(D, n));
   if (o.pressure) { D.meta.pressure += o.pressure; D.meta.pressureEarned += o.pressure; }

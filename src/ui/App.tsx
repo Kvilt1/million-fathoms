@@ -9,6 +9,7 @@ import { LEVELS } from '../descent/levels';
 import { sizeAt } from '../descent/score';
 import { speedsOf, fmtS } from '../descent/economy';
 import { today } from '../descent/flow';
+import { rankOf } from '../descent/prestige';
 import type { DSpeed } from '../game/timing';
 import { Row, Outranked, Ladder, Now, LevelBar, DepthLadder, Box, Logo, Clock, Hist } from './parts';
 import { DHud, XpLine, Near } from './descent/Hud';
@@ -21,14 +22,14 @@ import { PickModal } from './descent/Pick';
 const SPEEDS: [Speed, string][] = [['show', 'Normal'], ['fast', 'Fast']];
 const DSPEEDS: [DSpeed, string, string][] = [['show', 'Normal', ''], ['fast', 'Fast', 'w5'], ['turbo', 'Turbo', 'w10']];
 const MODES: [Mode, string][] = [['classic', 'Classic'], ['descent', 'Descent']];
-const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', contracts: 'Jobs', hull: 'Hull', dives: 'Daily', how: 'How', settings: 'Settings', levels: 'Levels' };
+const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', contracts: 'Jobs', hull: 'Hull', dives: 'Dives', how: 'How', settings: 'Settings', levels: 'Levels' };
 
 export function App() {
   const { V, S, D } = useGame();
   const scene = useRef<HTMLCanvasElement>(null), fx = useRef<HTMLCanvasElement>(null), reels = useRef<HTMLDivElement>(null);
   useEffect(() => { start({ scene: scene.current!, fx: fx.current!, reels: reels.current! }); }, []);
 
-  const desc = V.mode === 'descent';
+  const desc = V.mode === 'descent', rank = rankOf(D);
   const found = Object.keys(desc ? D.meta.badges : S.badges).length;
   const unlocked = speedsOf(D);
   const ui = (f: () => void) => () => { Sound.init(); Sound.ui(); f(); };
@@ -46,7 +47,7 @@ export function App() {
           {desc
             ? <div className="stats">
               <div className="stat" id="dDepth"><b>{V.lvl.depth}/6</b><span>Reels</span></div>
-              <div className="stat" id="dLevel"><b>{V.lvl.level}/{LEVELS}</b><span>Level</span></div>
+              <div className="stat" id="dLevel">{V.lvl.level > LEVELS ? <><b>{V.lvl.level - LEVELS}</b><span>Trench</span></> : <><b>{V.lvl.level}/{LEVELS}</b><span>Level</span></>}</div>
               <div className="stat opt" id="dXp"><b>{compact(D.run.xp)}</b><span>XP</span></div>
               <div className="stat opt" id="dRolls"><b>{fmt(D.meta.rolls)}</b><span>Rolls</span></div>
               <div className="stat" id="sBadges"><b>{found}/233</b><span>Badges</span></div>
@@ -102,7 +103,7 @@ export function App() {
         <section className="haul" aria-label="Badges on this roll">
           <Box title={<h2 id="haulTitle">{V.haulTitle}</h2>} right={V.haulCount && <span id="haulCount">{V.haulCount}</span>} />
           <ul className="haul-list" id="haul">
-            <li className="cmd" aria-hidden="true">$ <b>{V.haul ? 'tail -f roll.log' : desc ? 'cat descent.chart' : 'cat depth.chart'}</b></li>
+            <li className="cmd" aria-hidden="true">{desc && <span className="prompt" id="prompt">{rank.rank}@{rank.host}</span>}{desc ? ' ' : ''}$ <b>{V.haul ? 'tail -f roll.log' : desc ? 'cat descent.chart' : 'cat depth.chart'}</b></li>
             {V.haul
               ? <>{V.haul.rows.map(r => <Row key={r.key} row={r} />)}<Outranked list={V.haul.outranked} /></>
               : desc
@@ -122,7 +123,7 @@ export function App() {
               {k === 'winch' && <em id="dockSalv">{fmtS(V.dh.salvage)}</em>}
               {k === 'rig' && <em id="dockRig">{V.dh.modules.length}/{V.dh.slots}</em>}
               {k === 'contracts' && <em id="dockJobs">{D.run.contracts.length}</em>}
-              {k === 'dives' && <em id="dockDaily">{D.meta.daily.no === today() ? `${D.meta.daily.rolls.length}/10` : 'new'}</em>}
+              {k === 'dives' && <em id="dockDaily">{D.meta.daily.no === today() ? `${D.meta.daily.rolls.length}/10` : 'new'}{D.meta.exp ? ` · cp ${D.meta.exp.cp}` : ''}</em>}
               {k === 'hull' && <em id="dockHull">{V.dh.gain > 0 ? `+${V.dh.gain}` : V.dh.pressure}</em>}
               {k === 'check' && <span className="lg"> a number</span>}
               {k === 'how' && <span className="lg"> it scores</span>}

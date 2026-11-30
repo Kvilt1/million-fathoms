@@ -3,7 +3,8 @@
 import { fmt, TIERS } from '../../game/score';
 import { useGame, openDrawer } from '../../game/controller';
 import { fmtS } from '../../descent/economy';
-import { openPick, mulligan, keep, crate, setAuto, leaveDaily, D } from '../../descent/flow';
+import { openPick, mulligan, keep, crate, setAuto, leaveDaily, leaveExp, D } from '../../descent/flow';
+import { quotaOf, progressOf, activeBoss, bossOf, BOSS } from '../../descent/expedition';
 import { dailyTotal, holdsLeft, TIER_MARK } from '../../descent/daily';
 import { MOD } from '../../descent/modules';
 import { PACING } from '../../descent/pacing';
@@ -35,6 +36,7 @@ export function DHud() {
   const { V } = useGame();
   const h = V.dh, f = V.fire;
   if (V.session === 'daily') return <DailyHud />;
+  if (V.session === 'exp') return <ExpHud />;
   return (
     <div className="dhud" id="dHud">
       <Hooks />
@@ -75,6 +77,23 @@ function DailyHud() {
       <span className={'chip' + (pg.lock.length ? ' held' : '')} id="hDHolds" title="Click a reel or press Shift+1 to Shift+7 to keep its digit for the next number">holds <b>{left}/{P.holds}</b>{pg.lock.length > 0 && <> · {pg.lock.length} locked</>}</span>
       <span className="dmarks" id="hDMarks" aria-label="Tiers so far">{pg.rolls.map((r, i) => <i key={i} style={{ color: TIERS[r.k].color }}>{TIER_MARK[r.k]}</i>)}{Array.from({ length: Math.max(0, P.rolls - pg.rolls.length) }, (_, i) => <i key={'e' + i} className="todo">_</i>)}</span>
       <button className="chip" id="hDLeave" onClick={() => leaveDaily()}>[esc] back to the dive</button>
+    </div>
+  );
+}
+
+/** An Expedition's strip: checkpoint 3 · depth 3 · 41,200 / 110,000 EP, oxygen as a bar, and the boss. */
+function ExpHud() {
+  const e = D.meta.exp;
+  if (!e) return null;
+  const q = quotaOf(e.cp, e.depth), have = progressOf(e), boss = activeBoss(e);
+  return (
+    <div className="dhud daily exp" id="dHud">
+      <span className="chip gold" id="hExp">checkpoint {e.cp} · depth {e.depth} · <b>{fmt(have)}</b> / {fmt(q)} EP</span>
+      <span className={'chip' + (e.o2 <= 5 ? ' warm' : '')} id="hO2" title="Oxygen: one per roll">O2 <b>{e.o2}</b></span>
+      {boss && <span className="chip boss" id="hBoss" title={BOSS[boss].what}>boss: {BOSS[boss].name}</span>}
+      {e.gear.harpoon > 0 && bossOf(e.cp) && <span className="chip" id="hHarp">harpoon ready</span>}
+      <span className="chip" id="hScrip">scrip <b>{e.scrip}</b></span>
+      <button className="chip" id="hXLeave" onClick={() => leaveExp()}>[esc] back to the dive</button>
     </div>
   );
 }

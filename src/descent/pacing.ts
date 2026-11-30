@@ -152,6 +152,29 @@ export const PACING = {
       a day pays `nodules` Nodules, `perDay` more for each day of streak up to a `week`; every `week`th day
       also pays a rare module and a streak freeze (up to `maxFreezes`), and a freeze covers a missed day. */
   daily: { epoch: '2026-11-28', rolls: 10, holds: 3, nodules: 3, perDay: 1, week: 7, maxFreezes: 2 },
+  /** The Trench (a Hull node): past level 30 the levels go on, each needing `growth` × the one before and
+      paying `pressure` Pressure on the spot; the lead's readout counts `fm` fathoms per level past 5,960. */
+  trench: { growth: 1.25, pressure: 1, fm: 120 },
+  /** Rank titles in the shell prompt: a rank for Pressure ever earned, and the deepest zone reached. */
+  ranks: [['deckhand', 0], ['rigger', 3], ['bosun', 10], ['mate', 25], ['pilot', 60], ['captain', 150]] as [string, number][],
+  hosts: ['sunlight', 'twilight', 'midnight', 'bathyal', 'abyssal', 'hadal'],
+  /** Expeditions: a separate run from depth 1 with every badge licensed. It starts with `oxygen` rolls;
+      each checkpoint needs `quota` × the depth's median EP × `growth`^(checkpoint - 1), and clearing it
+      adds a reel (up to 6), `refill` oxygen and Scrip (`scrip` + 1 per `perO2` oxygen left) for the shop.
+      Every `boss`th checkpoint is a boss: the Kraken eats the checkpoint's best roll, Crush Depth pays
+      nothing for Trash and Common rolls. Running out of oxygen ends it: each checkpoint cleared pays
+      `pressure` Pressure and `nodules` Nodules. A charter starts one: you hold `charters.start`, and each
+      Resurface adds one, up to `charters.max`. Gear prices grow × `priceGrowth` per buy. */
+  expedition: {
+    oxygen: 30, refill: 10, quota: 8, growth: 1.6, boss: 3, scrip: 2, perO2: 5, pressure: 1, nodules: 2,
+    charters: { start: 1, max: 3 }, priceGrowth: 1.5,
+    gear: {
+      tank: { name: 'Oxygen tank', cost: 2, v: 6, what: '+6 oxygen' },
+      lens: { name: 'Wide nets', cost: 3, v: 0.25, what: 'EP ×1.25 for the rest of the expedition' },
+      sonar: { name: 'Sonar buoy', cost: 4, v: 0.5, what: 'Luck +0.5 for the rest of the expedition' },
+      harpoon: { name: 'Harpoon', cost: 3, v: 1, what: 'the next boss has no effect' },
+    },
+  },
   /** Offline sounding: while you're away the Auto-sounder keeps rolling at `eff` of its pace, for up to
       `capH` hours; under `minS` seconds away counts as never having left. */
   offline: { eff: 0.5, capH: 8, minS: 60 },

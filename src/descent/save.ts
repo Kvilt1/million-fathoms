@@ -4,9 +4,9 @@
    best rolls and stats carry over, and its XP becomes starting Pressure. The v1 key is never deleted. */
 import { LEVELS, depthOf, gain } from './levels';
 import { PACING } from './pacing';
-import { freshSave, HULL_IDS, CURRENT_IDS, type DSave, type DLog, type DBest, type HullId, type CurrentId } from './state';
+import { freshSave, HULL_IDS, CURRENT_IDS, GEAR_IDS, type Expedition, type DSave, type DLog, type DBest, type HullId, type CurrentId } from './state';
 import { BEAST } from './bestiary';
-import { pressureFor } from './prestige';
+import { pressureFor, levelCap } from './prestige';
 import { BY_NAME } from '../game/score';
 import { isModId, type ModId } from './modules';
 import { cardOk } from './picks';
@@ -56,7 +56,8 @@ export function parseDescent(raw: string | null): DSave {
     const s = merge(f, p);
     s.v = 2;
     const r = s.run, m = s.meta;
-    r.level = Math.min(LEVELS, Math.max(1, Math.floor(r.level))); r.depth = depthOf(r.level);
+    const trench = Array.isArray(m.hull) && m.hull.includes('trench');
+    r.level = Math.min(trench ? LEVELS + 2000 : LEVELS, Math.max(1, Math.floor(r.level))); r.depth = depthOf(r.level);
     r.xp = Math.floor(r.xp); r.rolls = Math.floor(r.rolls);
     for (const k of Object.keys(r.shop) as (keyof typeof r.shop)[]) r.shop[k] = Math.min(PACING.shop[k].max, Math.floor(r.shop[k]));
     const rawLic = isObj(p.run) && Array.isArray(p.run.licences) ? p.run.licences : r.licences;
@@ -105,7 +106,18 @@ export function parseDescent(raw: string | null): DSave {
     for (const k of ['no', 'holds', 'streak', 'last', 'freezes', 'best', 'days'] as const) dl[k] = Math.floor(dl[k]);
     dl.rolls = dl.rolls.filter(isRoll).slice(0, P.daily.rolls); dl.holds = Math.min(P.daily.holds, dl.holds);
     dl.lock = [...new Set(dl.lock.filter(v => Number.isInteger(v) && v >= 0 && v < 6))].sort((a, b) => a - b).slice(0, 5);
-    const caught = gain(r, 0).p;
+    // an Expedition: whole counters within bounds, or none if it's broken
+    const e = m.exp;
+    if (e && (!isObj(e) || !['cp', 'depth', 'o2', 'ep', 'top', 'scrip', 'rolls'].every(k => typeof (e as unknown as Record<string, unknown>)[k] === 'number'))) m.exp = null;
+    else if (e) {
+      for (const k of ['cp', 'depth', 'o2', 'ep', 'top', 'scrip', 'rolls'] as const) e[k] = Math.max(0, Math.floor(e[k]));
+      e.cp = Math.max(1, e.cp); e.depth = Math.min(6, Math.max(1, e.depth)); e.shop = !!e.shop;
+      e.gear = Object.fromEntries(GEAR_IDS.map(g => [g, isObj(e.gear) && typeof e.gear[g] === 'number' ? Math.max(0, Math.floor(e.gear[g])) : 0])) as Expedition['gear'];
+      if (e.o2 <= 0 && !e.shop) m.exp = null;
+    }
+    m.charters = Math.min(P.expedition.charters.max, Math.max(0, Math.floor(m.charters)));
+    if (m.expLast && !isObj(m.expLast)) m.expLast = null;
+    const caught = gain(r, 0, levelCap(m)).p;
     r.level = caught.level; r.depth = caught.depth;
     return s;
   } catch { return f; }

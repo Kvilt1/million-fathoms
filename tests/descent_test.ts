@@ -6,16 +6,17 @@
    - level requirements rise level by level, and reels are added at exactly the right levels;
    - the save round-trips and repairs bad input. */
 import { BADGES, context, earnedBadges, ROLLS } from '../src/game/rules.js';
-import { scoreRoll, TIERS } from '../src/game/score';
+import { scoreRoll, TIERS, fmt } from '../src/game/score';
 import CLASSIC from '../src/game/data.json';
 import DATA from '../src/descent/data.json';
 import { sizeAt, scoreAt, FLOORS, rollsBelowAt, reelsAt, BADGES_AT, STATS, rollAt, sampleTotal, trend, POSSIBLE, opensAt, badgeAt } from '../src/descent/score';
 import { DREVEAL, REVEAL, badgeMs, descentBadgeMs } from '../src/game/timing';
-import { TABLE, LEVELS, gain, depthOf, bar, maxed, leadU } from '../src/descent/levels';
+import { TABLE, LEVELS, gain, depthOf, bar, maxed, leadU, rowAt, trenchFm } from '../src/descent/levels';
 import { PACING } from '../src/descent/pacing';
 import { parseDescent, serializeDescent, loadDescent, saveDescentNow, migrateV1, pressureFor, DESCENT_KEY, V1_KEY, loadMode, saveMode } from '../src/descent/save';
 import { freshSave, diveAt, HULL_IDS } from '../src/descent/state';
-import { resurface, resurfaceGain, buyHull, hullState, hullCost, archivistMult, keptLicences, BRANCHES, NODE } from '../src/descent/prestige';
+import { resurface, resurfaceGain, buyHull, hullState, hullCost, archivistMult, keptLicences, BRANCHES, NODE, rankOf, levelCap } from '../src/descent/prestige';
+import { startExp, quotaOf, bossOf, activeBoss, progressOf, payOf, recordExp, buyGear, gearCost, leaveShop, endExp, drawExp, freshExp } from '../src/descent/expedition';
 import { away, awayRolls, slackFor, autoEvery } from '../src/descent/offline';
 import { CURRENTS, currentTerms, currentSalvage, currentLuck, tickCurrent } from '../src/descent/currents';
 import { BEASTS, beastFor, sight, zoneDone, zoneBeasts } from '../src/descent/bestiary';
@@ -430,7 +431,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(hullState(s.meta, 'turbo') === 'locked' && !buyHull(s.meta, 'turbo') && hullState(s.meta, 'fast') === 'ok', 'a branch\'s nodes come in order');
   const P0 = () => s.meta.pressure;
   ok(buyHull(s.meta, 'fast') && P0() === 3 && hullState(s.meta, 'fast') === 'own' && !buyHull(s.meta, 'fast') && hullCost('turbo') === 3 && buyHull(s.meta, 'turbo') && P0() === 0, 'nodes cost 1, 3, 6, 12, 20 Pressure by position, once each');
-  ok(hullState(s.meta, 'trench') === 'soon' || hullState(s.meta, 'trench') === 'locked', 'the Trench node waits for the Trench');
+  ok(hullState(s.meta, 'trench') === 'locked', 'the Trench waits for the rest of its branch');
   ok(speedsOf(s).join() === 'show,fast,turbo' && s.run.shop.winch === 0, 'Fast and Turbo from the start unlock both speeds without the Winch');
   // every other node's effect
   const h = freshSave(), base = { luck: luckOf(h), every: bonusEvery(h), cap: holdCap(h), lic: licenceCost(h, 'Pair') };
@@ -511,6 +512,57 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(done === 1 && zoneDone(s.meta, 1) && Math.abs(luckOf(s) - l0 - PACING.bestiary.perks[0].v) < 1e-9, 'seeing the whole Surface Film grants its perk: Luck +0.1');
   const st = freshSave(); const br = settleRoll(st, scoreAt(0, 1), { dt: 1, rng: seeded(1) });
   ok(br.beast?.id === 'strider' && br.beast.first && st.meta.beasts.strider === 1, 'settle records the roll\'s creature');
+}
+/* ---------- The Trench and ranks ---------- */
+{
+  const r30 = TABLE[LEVELS - 1], r31 = rowAt(31), r32 = rowAt(32);
+  ok(r31.start === r30.end && Math.abs(r31.req / r30.req - 1.25) < .06 && Math.abs(r32.req / r31.req - 1.25) < .06 && r32.depth === 6 && rowAt(12) === TABLE[11], `Trench rows go on past 30, each ×1.25 (${r31.req.toExponential(2)}, ${r32.req.toExponential(2)})`);
+  const p30 = { level: 30, depth: 6, xp: r30.start }, big = r32.end - r30.start + 1;
+  const capped = gain(p30, big), open = gain(p30, big, Infinity);
+  ok(capped.p.level === 30 && capped.events.map(e => e.type).join() === 'max' && open.p.level === 33 && open.events.map(e => e.type).join() === 'trench,trench,trench' && !maxed(open.p, Infinity), 'without the Trench level 30 caps; with it the XP runs on into Trench levels');
+  ok(leadU(r31.start + r31.req / 2, 6, true) > 6 && leadU(r31.start + r31.req / 2, 6) < 6 && trenchFm(33) === 5960 + 3 * PACING.trench.fm, 'in the Trench the lead sinks past depth 6 and the fathoms count past 5,960');
+  const s = freshSave(); s.run.level = 30; s.run.depth = 6; s.run.xp = r30.end - 1; s.meta.hull.push('trench');
+  const pr = s.meta.pressure, b = settleRoll(s, scoreAt(999999, 6), { dt: 1, rng: seeded(2) });
+  ok(levelCap(s.meta) === Infinity && s.run.level >= 31 && b.trench === s.run.level - 30 && s.meta.pressure === pr + b.trench, `a Trench level pays ${PACING.trench.pressure} Pressure on the spot (Lv ${s.run.level}, +${b.trench})`);
+  ok(parseDescent(serializeDescent(s)).run.level === s.run.level && parseDescent(JSON.stringify({ run: { level: 40 } })).run.level === 30, 'a Trench level survives a save; without the Trench a save caps at 30');
+  ok(hullState(freshSave().meta, 'trench') !== 'soon', 'the Trench node is built');
+  const r = freshSave();
+  ok(Object.values(rankOf(r)).slice(0, 2).join('@') === 'deckhand@sunlight', 'a new diver is deckhand@sunlight');
+  r.meta.pressureEarned = 150; r.meta.best['6'] = { n: 1, total: 1, tier: 0 };
+  ok(`${rankOf(r).rank}@${rankOf(r).host}` === 'captain@hadal' && rankOf(r).next === null, 'and 150 Pressure earned at depth 6 makes captain@hadal');
+}
+/* ---------- Expeditions ---------- */
+{
+  const X = PACING.expedition, s = freshSave();
+  const ch = () => s.meta.charters;
+  ok(ch() === 1 && startExp(s) && ch() === 0 && !startExp(s) && s.meta.exp!.o2 === 30 && s.meta.exp!.depth === 1, 'a charter starts an Expedition at depth 1 with 30 oxygen; one at a time');
+  const q = [1, 2, 3, 4, 5, 6].map(c => quotaOf(c, 3));
+  ok(q.every((v, i) => !i || Math.abs(v / q[i - 1] - 1.6) < .1), `quotas grow ×1.6 (${q.map(v => fmt(v)).join(', ')})`);
+  ok([1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => bossOf(c) ?? '-').join() === '-,-,kraken,-,-,crush,-,-,kraken', 'every third checkpoint is a boss: the Kraken, then Crush Depth');
+  const e = freshExp(); e.cp = 3; e.ep = 900; e.top = 600;
+  ok(activeBoss(e) === 'kraken' && progressOf(e) === 300, 'the Kraken eats the checkpoint\'s best roll');
+  e.cp = 6; const trash = scoreAt(Array.from({ length: 1000 }, (_, n) => n).find(n => scoreAt(n, 3).tier === 0)!, 3);
+  ok(activeBoss(e) === 'crush' && trash.tier <= 1 && payOf(e, trash) === 0 && payOf(e, scoreAt(777777, 6)) > 0, 'Crush Depth pays nothing for Trash and Common rolls');
+  e.gear.harpoon = 1; ok(activeBoss(e) === null && payOf(e, trash) === trash.total, 'a Harpoon cancels the boss');
+  e.gear.harpoon = 0; e.cp = 1; e.gear.lens = 2; ok(payOf(e, trash) === Math.round(trash.total * 1.5), 'Wide nets: ×1.25 EP each');
+  // clear the first checkpoint with a big roll: the shop opens, a reel is added, oxygen refills, Scrip paid
+  const x = s.meta.exp!, st1 = recordExp(s, scoreAt(7, 1))!;
+  ok(!st1.cleared && x.o2 === 29 && x.ep === scoreAt(7, 1).total, 'a roll spends one oxygen and adds its EP');
+  x.ep = quotaOf(1, 1); const st2 = recordExp(s, scoreAt(0, 1))!;
+  ok(st2.cleared && x.cp === 2 && x.depth === 2 && x.shop && x.o2 === 28 + X.refill && x.scrip === X.scrip + Math.floor(28 / X.perO2) && x.ep === 0 && recordExp(s, scoreAt(1, 1)) === null, `clearing checkpoint 1: reel 2, +${X.refill} oxygen, +${x.scrip} Scrip, and the shop holds the next roll`);
+  const o2 = x.o2, sc = x.scrip, c0 = gearCost(x, 'tank');
+  ok(buyGear(s, 'tank') && x.o2 === o2 + X.gear.tank.v && x.scrip === sc - c0 && gearCost(x, 'tank') === Math.round(c0 * X.priceGrowth), 'an Oxygen tank adds 6 oxygen; prices grow ×1.5');
+  ok(leaveShop(s) && !x.shop && !buyGear(s, 'lens'), 'Continue closes the shop');
+  x.o2 = 1; const p0 = s.meta.pressure, n0 = s.meta.nodules, st3 = recordExp(s, scoreAt(1, 2))!;
+  ok(st3.end!.cleared === 1 && s.meta.exp === null && s.meta.pressure === p0 + X.pressure && s.meta.nodules === n0 + X.nodules && s.meta.expBest === 1 && s.meta.expLast!.cleared === 1, 'out of air: each checkpoint cleared pays 1 Pressure and 2 Nodules');
+  ok(endExp(s) === null && !startExp(s), 'with no charter left, no new Expedition');
+  const t = freshSave(); t.run.xp = 64e6; resurface(t); t.run.xp = 64e6; resurface(t); t.run.xp = 64e6; resurface(t);
+  ok(t.meta.charters === X.charters.max, 'each Resurface earns a charter, up to 3');
+  const u = freshSave(); startExp(u); u.meta.exp!.gear.sonar = 2;
+  const dice = seeded(5), draws = Array.from({ length: 300 }, () => drawExp(u.meta.exp!, dice).total), base = Array.from({ length: 300 }, () => drawExp(freshExp(), dice).total);
+  ok(draws.reduce((a, v) => a + v, 0) > base.reduce((a, v) => a + v, 0), 'Sonar buoys: Luck draws the best of several numbers');
+  u.meta.exp!.cp = 4; u.meta.exp!.shop = true;
+  ok(serializeDescent(parseDescent(serializeDescent(u))) === serializeDescent(u) && parseDescent(JSON.stringify({ meta: { exp: { cp: 'x' }, charters: 9 } })).meta.exp === null && parseDescent(JSON.stringify({ meta: { charters: 9 } })).meta.charters === 3, 'an Expedition survives a save; broken ones are dropped, charters capped');
 }
 /* ---------- The Daily Sounding ---------- */
 {

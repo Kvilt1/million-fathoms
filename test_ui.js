@@ -341,8 +341,8 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   const m0 = await dp.evaluate(() => ({ text: document.getElementById('mull').textContent, chip: document.getElementById('hMull')?.textContent, rolls: MF.descent.state.meta.rolls }));
   await dp.screenshot({ path: `${OUT}/d4e-mulligan.png` });
   await dp.keyboard.press('Space'); await settle(dp);
-  const m1 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, rolls: MF.descent.state.meta.rolls, gone: !document.getElementById('mull') }));
-  expect(/\[g\] mulligan \(2\)/.test(m0.text) && m0.chip === 'mulligans 2/3' && m0.rolls === r0 + 1 && m1.mulls === 2 && m1.rolls === r0 + 2 && m1.gone, `the Mulligan window opens before the roll is paid, and Space keeps the number ("${m0.chip}")`);
+  const m1 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, ups: MF.descent.last.events.filter(e => e.type !== 'max').length, rolls: MF.descent.state.meta.rolls, gone: !document.getElementById('mull') }));
+  expect(/\[g\] mulligan \(2\)/.test(m0.text) && m0.chip === 'mulligans 2/3' && m0.rolls === r0 + 1 && m1.mulls === Math.min(3, 2 + m1.ups) && m1.rolls === r0 + 2 && m1.gone, `the Mulligan window opens before the roll is paid, and Space keeps the number ("${m0.chip}")`);
   await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); MF.descent.give({ mulls: 2 }); });
   await dp.keyboard.press('Space');
   await dp.waitForSelector('#mull', { timeout: 10000 });
@@ -501,6 +501,43 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.screenshot({ path: `${OUT}/d10-bestiary.png` });
   await dp.keyboard.press('Escape'); await dp.waitForTimeout(100);
   expect(/^\d+\/30$/.test(bz.n || '') && bz.zones === 6 && bz.gull && bz.attr === null, `Sets pane: the bestiary (${bz.n}) in 6 zones, the Gull drawn; the current's tint is gone when it ends`);
+  // rank titles: the shell prompt over the roll log
+  const prompt = await dp.evaluate(() => document.getElementById('prompt')?.textContent);
+  expect(/^(deckhand|rigger|bosun|mate|pilot|captain)@(sunlight|twilight|midnight|bathyal|abyssal|hadal)$/.test(prompt || ''), `the shell prompt shows the rank: ${prompt}`);
+  // an Expedition: a charter starts it from the Dives page at one reel; the dive waits
+  await dp.evaluate(() => MF.descent.give({ charters: 1 }));
+  const xv0 = await dp.evaluate(() => ({ xp: MF.descent.state.run.xp, rolls: MF.descent.state.meta.rolls, p: MF.descent.state.meta.pressure }));
+  await dp.keyboard.press('d'); await dp.waitForTimeout(200);
+  await dp.click('#xStart'); await dp.waitForTimeout(200);
+  const xs0 = { reels: await reelCount(dp), strip: await dp.evaluate(() => document.getElementById('hExp')?.textContent), o2: await dp.evaluate(() => document.getElementById('hO2')?.textContent) };
+  await dp.keyboard.press('Space'); await settle(dp);
+  const xs1 = await dp.evaluate(() => ({ o2: MF.descent.exp.state.o2, rolls: MF.descent.exp.state.rolls }));
+  expect(xs0.reels === 1 && /^checkpoint 1 · depth 1 · 0 \/ [\d,]+ EP$/.test(xs0.strip || '') && xs0.o2 === 'O2 30' && xs1.o2 === 29 && xs1.rolls === 1, `Expedition: one reel, "${xs0.strip}", a roll spends oxygen (${xs1.o2} left)`);
+  // clear the checkpoint: the gear shop opens; buy a tank and go on at two reels
+  await dp.evaluate(() => { MF.descent.exp.state.ep = 1e9; });
+  await dp.keyboard.press('Space'); await settle(dp); await dp.waitForTimeout(200);
+  const xs2 = await dp.evaluate(() => ({ shop: !!document.getElementById('xShop') && !document.getElementById('drawer').hidden, cp: MF.descent.exp.state.cp, o2: MF.descent.exp.state.o2, scrip: MF.descent.exp.state.scrip }));
+  await dp.screenshot({ path: `${OUT}/d11-exp-shop.png` });
+  await dp.click('[data-gear=tank]'); await dp.waitForTimeout(100);
+  const xs3 = await dp.evaluate(() => MF.descent.exp.state.o2);
+  await dp.click('#xGo'); await dp.waitForTimeout(200);
+  expect(xs2.shop && xs2.cp === 2 && xs3 === xs2.o2 + 6 && await reelCount(dp) === 2 && await dp.evaluate(() => document.getElementById('drawer').hidden && MF.descent.mode === 'descent'), `clearing checkpoint 1 opens the shop (${xs2.scrip} Scrip); a tank adds 6 oxygen; Continue goes on at two reels`);
+  await dp.keyboard.press('Space'); await settle(dp);
+  await dp.screenshot({ path: `${OUT}/d11b-exp.png` });
+  // surface early: the cleared checkpoint pays a Pressure; the dive's XP and rolls are untouched
+  await dp.keyboard.press('d'); await dp.waitForTimeout(150);
+  await dp.click('#xEnd'); await dp.click('#xYes'); await dp.waitForTimeout(200);
+  const xs4 = await dp.evaluate(() => ({ exp: MF.descent.exp.state, p: MF.descent.state.meta.pressure, xp: MF.descent.state.run.xp, rolls: MF.descent.state.meta.rolls, last: document.getElementById('xLast')?.textContent, strip: !!document.getElementById('hExp') }));
+  await dp.keyboard.press('Escape'); await dp.waitForTimeout(100);
+  expect(xs4.exp === null && xs4.p === xv0.p + 1 && xs4.xp === xv0.xp && xs4.rolls === xv0.rolls && !xs4.strip && /^last expedition: 1 checkpoint to depth 2/.test(xs4.last || ''), `Surface: +1 Pressure ("${xs4.last}"), the dive untouched`);
+  // the Trench: past level 30 the levels go on and each pays a Pressure
+  await dp.evaluate(() => { MF.descent.give({ hull: ['trench'] }); MF.descent.jump(30, MF.descent.levels[29].req - 1); });
+  const tp0 = await dp.evaluate(() => MF.descent.state.meta.pressure);
+  await dp.evaluate(() => { MF.play(999999); }); await settle(dp); await dp.waitForTimeout(150);
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
+  const tr = await dp.evaluate(() => ({ text: document.querySelector('.lvl-text')?.textContent, sub: document.getElementById('lvlSub')?.textContent, lv: MF.descent.state.run.level, p: MF.descent.state.meta.pressure }));
+  await dp.screenshot({ path: `${OUT}/d12-trench.png` });
+  expect(tr.lv > 30 && tr.text.startsWith(`Lv ${tr.lv} · Trench ${tr.lv - 30} · `) && tr.p === tp0 + tr.lv - 30 && /fm: \+1 Pressure a level/.test(tr.sub || ''), `the Trench: "${tr.text}" (${tr.sub}), +${tr.p - tp0} Pressure`);
   await dp.click('[data-mode=classic]'); await dp.waitForTimeout(200);
   expect(await reelCount(dp) === 7 && await dp.isVisible('#sRolls') && !(await dp.$('#lvl')), 'switching back to Classic restores seven reels and Classic stats');
   // dev Level table with #dev

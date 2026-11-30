@@ -4,7 +4,7 @@ import { TIERS, badgeColor, compact, fmt, type Badge } from '../game/score';
 import { GLYPHS, glyphId } from '../game/glyphs';
 import { useGame, type HaulRow, type NowView } from '../game/controller';
 import { reelsAt, sizeAt, opensAt } from '../descent/score';
-import { TABLE, LEVELS } from '../descent/levels';
+import { TABLE, LEVELS, trenchFm } from '../descent/levels';
 import { PACING } from '../descent/pacing';
 import { banner } from './ascii';
 import { TIER_MARK } from '../descent/daily';
@@ -135,7 +135,7 @@ export function LevelBar() {
   return (
     <div className="lvl" id="lvl" style={cssVars({ '--c': t.color })} aria-label="Level progress">
       <div className="lvl-text">
-        <b>Lv {l.level}</b> · Depth {l.depth} · {l.maxed ? <span>Max</span> : <span>{fmt(l.have)} / {fmt(l.need)} XP</span>}
+        <b>Lv {l.level}</b> · {l.level > LEVELS ? `Trench ${l.level - LEVELS}` : `Depth ${l.depth}`} · {l.maxed ? <span>Max</span> : <span>{fmt(l.have)} / {fmt(l.need)} XP</span>}
       </div>
       <div className="lvl-bar"><i className={l.snap ? 'snap' : ''} style={{ width: `${100 * l.have / l.need}%` }} /></div>
       <div className="lvl-sub" id="lvlSub">{levelTeaser(l, V.dh.per)}</div>
@@ -144,10 +144,11 @@ export function LevelBar() {
   );
 }
 /** Under the bar: the rolls left at a typical roll (your recent XP per roll), and what the next reel opens. */
-function levelTeaser(l: { level: number; depth: number; have: number; need: number; maxed: boolean }, per: number) {
-  if (l.maxed) return 'Max level. Resurface (U) turns this dive into Pressure.';
+function levelTeaser(l: { level: number; depth: number; have: number; need: number; maxed: boolean; trench?: boolean }, per: number) {
+  if (l.maxed) return 'Max level. Resurface (U) turns this dive into Pressure, or open the Trench in the Hull.';
   const left = Math.max(1, Math.ceil((l.need - l.have) / Math.max(1, per)));
-  const parts = [`~${fmt(left)} roll${left === 1 ? '' : 's'} to Lv ${l.level + 1 > LEVELS ? 'max' : l.level + 1}`];
+  const parts = [`~${fmt(left)} roll${left === 1 ? '' : 's'} to Lv ${l.level + 1 > LEVELS && !l.trench ? 'max' : l.level + 1}`];
+  if (l.trench && l.level >= LEVELS) parts.push(`${l.level === LEVELS ? 'then the Trench' : `${fmt(trenchFm(l.level))} fm`}: +${PACING.trench.pressure} Pressure a level`);
   if (l.depth < PACING.maxDepth) {
     const levels = l.depth * PACING.levelsPerDepth - l.level + 1;
     parts.push(`reel ${l.depth + 1} in ${levels} level${levels === 1 ? '' : 's'}: +${opensAt(l.depth + 1)} badges`);

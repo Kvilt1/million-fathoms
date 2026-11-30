@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useGame, G } from '../../game/controller';
 import { D, resurface, hullBuy, setAt, setAutoShow } from '../../descent/flow';
-import { BRANCHES, hullCost, hullState, resurfaceGain, nextPressureAt, keptLicences, keptModule, startDepth, archivistMult } from '../../descent/prestige';
+import { BRANCHES, hullCost, hullState, resurfaceGain, nextPressureAt, keptLicences, keptModule, startDepth, archivistMult, rankOf } from '../../descent/prestige';
 import { MOD } from '../../descent/modules';
 import { PACING } from '../../descent/pacing';
 import { hullHas } from '../../descent/state';
@@ -15,9 +15,11 @@ export function PaneHull() {
   useGame();
   const [ask, setAsk] = useState(false);
   const m = D.meta, g = resurfaceGain(D), lic = keptLicences(D), mod = keptModule(D), am = archivistMult(m);
+  const rk = rankOf(D);
   const keeps = [lic.length ? `${lic.length} licence${lic.length === 1 ? '' : 's'} (${lic.join(', ')})` : '', mod ? `${MOD[mod].name}` : ''].filter(Boolean);
   return <>
     <p>Resurfacing ends this dive and turns its XP into <b>Pressure</b>: the cube root of its XP in millions. Every Pressure you've earned adds {PACING.pressureXp * 100}% to MULT for good (now ×{(1 + PACING.pressureXp * m.pressureEarned).toFixed(2)}), and Pressure you hold buys Hull nodes, kept forever. You hold <b id="uPres">{fmt(m.pressure)}</b> Pressure{m.dives ? `, after ${m.dives} dive${m.dives === 1 ? '' : 's'}` : ''}.</p>
+    <p className="rank" id="uRank">Rank <span className="prompt">{rk.rank}@{rk.host}</span>{rk.next ? `: ${rk.next[0]} at ${fmt(rk.next[1])} Pressure earned (you have ${fmt(m.pressureEarned)}).` : ': the top rank.'}{m.charters > 0 ? ` ${m.charters} Expedition charter${m.charters === 1 ? '' : 's'} (D).` : ''}</p>
     <div className="surface" id="surface">
       <div className="nm">resurface now: <b id="uGain">+{g}</b> Pressure</div>
       <div className="ds">{g < 1 ? `A dive pays its first Pressure at ${fmt(PACING.pressureDiv)} XP; this one has ${fmt(D.run.xp)}.` : `The next Pressure comes at ${fmt(nextPressureAt(D))} XP (this dive has ${fmt(D.run.xp)}).`} Depth, level, XP, Salvage, licences, the Winch Room, modules and the dive's tonics and contracts reset; Nodules, badges, sets and Pressure stay.{keeps.length ? ` The Hull keeps ${keeps.join(' and ')}.` : ''} The next dive starts at depth {startDepth(m)}.</div>
