@@ -16,6 +16,7 @@ import { PaneRig } from './descent/Rig';
 import { PaneContracts } from './descent/Contracts';
 import { PaneHull } from './descent/Hull';
 import { PaneDives } from './descent/Dives';
+import { Bestiary } from './descent/Bestiary';
 import { archive, stars, nextStar, masteryMult, hitsOf } from '../descent/perks';
 
 const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', winch: 'Winch Room', rig: 'Rig', contracts: 'Contracts', hull: 'Hull', dives: 'Daily', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
@@ -193,6 +194,7 @@ function PaneSets() {
         </div>
       );
     })}</div>
+    {desc && <Bestiary />}
   </>;
 }
 
@@ -257,6 +259,7 @@ function PaneHow() {
     <h3>Sets, the Archive and mastery</h3><p>In Descent every finished set grants a perk forever, even after you Resurface: Lucky Sevens adds Luck, Periodic Table pays a Nodule more for every first find, and so on (see Sets). The Archive counts 1% for every badge you've ever found. Mastery counts lifetime hits: at 10, 50, 250 and 1,000 hits a licensed badge pays ×1.5, ×2, ×3 and ×5 XP, so the badges you see most keep getting better. The XP line's paid EP includes mastery; the EP counter never does.</p>
     <h3>Resurface and the Hull</h3><p>When a dive slows down, Resurface (press U): depth, level, XP, Salvage, licences, the Winch Room and modules reset, and the dive's XP becomes Pressure, the cube root of its XP in millions. Every Pressure you've ever earned adds 2% to MULT for good, and Pressure you hold buys Hull nodes, kept forever: Fast and Turbo from the start, the Auto-sounder, Luck, licences and a module carried into the next dive, the Archivists (MULT ×(1 + Archive × k)), and starting deeper. The Hull's depth selector lets you roll at a shallower depth you've opened, where some badges are far more common.</p>
     <h3>The Auto-sounder, time away and slack water</h3><p>The Auto-sounder (a Hull node) rolls on its own every 3 seconds; A turns it on and off. It plays fast, gives rolls of the tier you choose in the Hull the full show, queues level-up picks for later, and pauses while a panel is open. With offline sounding it keeps rolling while you're away, at half pace for up to 8 hours, and the Logbook says what it found. After 4 hours away, Hull or not, slack water doubles the XP of your next 100 rolls.</p>
+    <h3>Currents and the bestiary</h3><p>Every eight minutes or so of play a current runs for about 90 seconds, announced with a sonar ping: <b>Red Tide</b> (a roll with a 7 pays ×3 XP), <b>Thermal Vent</b> (Turbo speed and ×1.5 Salvage), <b>Whale Song</b> (a palindrome pays ×5 XP), <b>Brine Pool</b> (Luck +1) and <b>Blackout</b> (badges stay hidden until the reveal ends, for ×2 XP). Each zone also has five creatures that show up on certain rolls at its depth: a first sighting pays 2 Nodules, and a whole zone grants a perk forever (see Sets).</p>
     <h3>The Daily Sounding</h3><p>Every day (UTC) brings ten numbers at depth 6, the same for every player (press D). You get 3 Holds and no modules: every badge counts and the score is plain EP, so it never changes your dive. Finish all ten to copy a share line and keep a streak: Nodules every day, and every 7th day a rare module and a streak freeze, which covers a missed day.</p>
     <h3>Near misses</h3><p>After a roll, one line may name the richest licensed Rare or better badge that a single changed digit would have paid, with its true EP: <i>1 digit from Palindrome (+50,025): 12_221</i>. It's an honest neighbour of your number, not a tease: every number stays equally likely.</p>
     <h3>Licences</h3><p>A dive starts with Even, Odd and the Single Digit family (Zero to Nine) licensed. Every other badge still triggers, lights its digits and counts toward your EP and tier, but shows as an <b>unknown signal</b> and pays no XP. Licence badges in the Badges tab with Salvage. Each licence costs more than the last (×1.25), and a badge your depth can't roll yet costs half. On average every badge pays about 100 EP a roll, so each licence is worth about the same; rare ones pay it all at once. A licensed badge outranked in its family by an unlicensed one pays nothing.</p>

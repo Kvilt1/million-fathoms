@@ -11,6 +11,8 @@ import { loadDescent, saveDescent, saveDescentNow, migrated } from './save';
 import { freshSave, hullHas, diveAt, type DSave, type ShopId, type HullId } from './state';
 import { resurface as resurfaceD, resurfaceGain, buyHull, NODE, hullCost } from './prestige';
 import { away, autoEvery, type Logbook } from './offline';
+import { CURRENTS } from './currents';
+import { BEAST } from './bestiary';
 import { dayNo, syncDay, drawDaily, recordDaily, toggleDailyLock, dailyDone, dailyTotal, holdsLeft, type DailyReward } from './daily';
 import { buyShop, buyLicence, grantLicence, licenceCost, isLicensed, speedOf, speedsOf, winchFactor, luckOf, fmtS } from './economy';
 import { chooseNumber, type Dice, type Sounding } from './sounding';
@@ -19,7 +21,7 @@ import { fireText, MOD, type ModId } from './modules';
 import { takePick, rerollPick, fillOffers, buyModule, rerollOffers, buySlot, toggleSlot, slotsOf } from './picks';
 import { spendHold, toggleLock, lockPos, lockLen, reelOf, holdCap, mullCap } from './holds';
 import { isBonus, bonusEvery, luckNow, pityNext, openCrate, nearMiss, CRATE_GLYPH, TONIC_NAME, type CrateKind } from './hooks';
-import { TONIC_IDS, type TonicId } from './state';
+import { TONIC_IDS, type TonicId, type CurrentId } from './state';
 import { CRATE, AUTO } from '../game/timing';
 import { fillContracts, rerollContract, contractText, contractShort, rewardText } from './contracts';
 import { archive } from './perks';
@@ -59,6 +61,7 @@ export interface DHud {
   /** Pressure held and what resurfacing now would pay, dives so far, whether the Auto-sounder is owned, the
       depth rolled at and the deepest opened, and slack-water rolls left */
   pressure: number; gain: number; dives: number; autoOwned: boolean; at: number; depth: number; slack: number;
+  /** the current running and its seconds of play left */ current: { id: string; name: string; what: string; left: number; c: number } | null;
 }
 /** The flotsam crate's slot while it's open. */
 export interface CrateView { glyphs: string[]; stopped: number; text: string; kind: CrateKind; k: number; key: number }
@@ -72,10 +75,13 @@ export function syncHud() {
     tonics: TONIC_IDS.filter(id => D.run.tonics[id] > 0).map(id => ({ id, name: TONIC_NAME[id], left: D.run.tonics[id] })),
     job: (() => { const c = D.run.contracts.slice().sort((a, b) => b.have / b.need - a.have / a.need)[0]; return c ? { short: contractShort(c), have: c.have, need: c.need } : null; })(),
     archive: archive(D.meta),
+    current: D.run.current ? { ...CURRENTS[D.run.current], left: Math.ceil(D.run.curLeft) } : null,
     pressure: D.meta.pressure, gain: resurfaceGain(D), dives: D.meta.dives, autoOwned: hullHas(D.meta, 'auto'), at: diveAt(D), depth: D.run.depth, slack: D.meta.slack,
   };
   st.V.dh.luck = luckNow(D);
   document.documentElement.classList.toggle('fever', st.V.mode === 'descent' && D.run.fever);
+  const cur = st.V.mode === 'descent' && st.V.session !== 'daily' ? D.run.current : null;
+  if (cur) document.documentElement.dataset.current = cur; else delete document.documentElement.dataset.current;
 }
 function showLvl(p: Progress, snap: boolean) { st.V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p), snap }; }
 const ghostLine = (s: Sounding) => [s.forced ? 'pity: a guaranteed Epic' : '', s.ghosts.length ? `sonar kept ${fmt(s.n)} over ${s.ghosts.slice(0, 4).map(g => fmt(g.n)).join(', ')}${s.ghosts.length > 4 ? ` +${s.ghosts.length - 4}` : ''}` : ''].filter(Boolean).join(' · ') || null;
@@ -183,10 +189,12 @@ export function keep() { mullDone?.(false); }
    (and cascade together at Turbo); the Winch shortens every hold. A licensed badge adds to the XP line;
    an unknown signal still counts toward the truthful EP and the tier but pays nothing, so it flashes by
    like a Common badge. Skip ends it. */
-async function reveal(b: Pick<Breakdown, 'r' | 'lic' | 'fresh'> & { mult?: number }, speed: DSpeed, zoneOf: (paid: number) => number) {
+async function reveal(b: Pick<Breakdown, 'r' | 'lic' | 'fresh'> & { mult?: number; terms?: Term[] }, speed: DSpeed, zoneOf: (paid: number) => number) {
   const { V, G, Reel, Scene, Sound, FX } = st, r = b.r;
   const R = dReveal(speed), show = speed === 'show', order = r.paid.slice().sort((a, c) => a.ep - c.ep);
   const held = (x: Badge) => b.lic.has(x.name) ? x.tier : 0, wf = winchFactor(D), commons = order.filter(x => held(x) === 0).length;
+  // Blackout: the badges stay hidden (no name, no lit digits) until the reveal ends
+  const dark = !!b.terms?.some(t => t.src === 'Blackout');
   let running = 0, paid = 0, tierNow = 0, i = 0;
   if (R.lead && !G.skip) await st.wait(R.lead * wf);
   for (const badge of order) {
@@ -194,11 +202,11 @@ async function reveal(b: Pick<Breakdown, 'r' | 'lic' | 'fresh'> & { mult?: numbe
     const lic = b.lic.has(badge.name);
     running += badge.ep; if (lic) paid += badge.ep;
     const isNew = b.fresh.has(badge.name) && !G.preview, color = badgeColor(badge.ep), hl = highlight(badge.name, r.n);
-    V.now = { key: st.nowKey(), b: badge, isNew, style: hl.style, ...(lic ? {} : { unknown: true }) };
-    V.haul = { rows: [...st.rows([badge], () => isNew, true, () => !lic), ...V.haul!.rows], outranked: [] };
+    V.now = dark ? null : { key: st.nowKey(), b: badge, isNew, style: hl.style, ...(lic ? {} : { unknown: true }) };
+    V.haul = { rows: [...st.rows([badge], () => isNew, true, () => !lic).map(x => dark ? { ...x, hidden: true } : x), ...V.haul!.rows], outranked: [] };
     if (b.mult != null) V.xpline = { base: paid, mult: b.mult, xp: Math.round(paid * b.mult) };
     st.emit();
-    const at = Reel.highlight(r.n, hl, lic ? color : 'var(--dim)');
+    const at = dark ? (() => { const q = st.$('reels').getBoundingClientRect(); return { x: q.left + q.width / 2, y: q.top + q.height / 2 }; })() : Reel.highlight(r.n, hl, lic ? color : 'var(--dim)');
     if (!lic) { if (show || i % 2 === 0) Sound.blip(0); }
     else if (show) Sound.ping(i, badge.tier, zoneOf(paid)); else if (i % 2 === 0) Sound.blip(badge.tier);
     Scene.sink(zoneOf(paid), show ? 4 + badge.tier : 12);
@@ -249,6 +257,7 @@ async function finish(b: Breakdown, speed: RunSpeed, preview: boolean) {
   G.lastResult = r;
   V.xpline = { base: b.base, mult: b.mult, xp: b.xp };
   if (!preview && !instant) V.near = nearLine(b);
+  if (!preview && !instant && b.beast) { const bs = BEAST[b.beast.id]; Scene.spawn(bs.art, bs.name, TIERS[Math.min(6, bs.zone)].color, b.beast.first ? 12000 : 8000); }
   if (!preview) { notify(b); saveD(); }
   st.emit();
   if (!preview) await climb(b, speed);
@@ -273,6 +282,10 @@ function notify(b: Breakdown) {
   if (h.crate) { st.toast('Flotsam! A crate drifted down: press C to open it'); st.V.drop = (st.V.drop || 0) + 1; Sound.blip(2); }
   h.ended.forEach(id => st.toast(`${TONIC_NAME[id]} wore off`));
   b.contracts.forEach(c => { st.toast(`Contract done: ${contractText(c)}. ${rewardText(c.reward)}`); Sound.fanfareSet(); });
+  if (b.current.end) st.toast(`${CURRENTS[b.current.end].name} has passed`);
+  if (b.current.start) { const c = CURRENTS[b.current.start]; st.toast(`Current: ${c.name} for ${PACING.currents.dur} s of play: ${c.what}`); Sound.sonar(.5, 3); st.Scene.ping(); }
+  if (b.beast?.first) { st.toast(`Bestiary: ${BEAST[b.beast.id].name} sighted. +${PACING.bestiary.nodules} Nodules`); Sound.ping(5, 3); }
+  if (b.beast?.done) { st.toast(`Zone complete: ${TIERS[b.beast.done - 1].zone}. ${PACING.bestiary.perks[b.beast.done - 1].text}, for good`); Sound.fanfareSet(); }
   for (const e of b.events) {
     if (e.type === 'digit') st.toast(`Reel ${e.depth} added: ${TIERS[e.depth - 1].zone}. +${opensAt(e.depth)} badges opened`);
     if (e.type === 'max') st.toast(`Level ${LEVELS}: the dive is as deep as it goes. Resurface (U) to turn it into Pressure`);
@@ -679,7 +692,7 @@ export function jump(level: number, into = 0) {
   st.emit();
 }
 /** Dev and tests: hand out currencies and upgrades. */
-export function give(o: { hull?: HullId[]; slack?: number; seen?: number; salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number; bonusIn?: number; pity?: number; heat?: number; fever?: boolean; crates?: number; tonics?: Partial<Record<TonicId, number>> }) {
+export function give(o: { hull?: HullId[]; slack?: number; seen?: number; salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number; bonusIn?: number; pity?: number; heat?: number; fever?: boolean; crates?: number; tonics?: Partial<Record<TonicId, number>>; current?: CurrentId | null; curLeft?: number; curIn?: number; beasts?: Record<string, number> }) {
   if (o.hull) for (const id of o.hull) if (NODE[id] && !D.meta.hull.includes(id)) D.meta.hull.push(id);
   if (o.slack != null) D.meta.slack = o.slack;
   // hook counters set exact values (for tests)
@@ -694,6 +707,9 @@ export function give(o: { hull?: HullId[]; slack?: number; seen?: number; salvag
   if (o.holds != null) D.run.holds = Math.max(0, Math.min(holdCap(D), o.holds));
   if (o.mulls != null) D.run.mulls = Math.max(0, Math.min(mullCap(D), o.mulls));
   if (o.nodules) D.meta.nodules += o.nodules;
+  if (o.current !== undefined) { D.run.current = o.current; D.run.curLeft = o.current ? (o.curLeft ?? PACING.currents.dur) : 0; }
+  if (o.curIn !== undefined) D.run.curIn = o.curIn;
+  if (o.beasts) Object.assign(D.meta.beasts, o.beasts);
   if (o.modules) { D.run.modules = o.modules.filter(id => MOD[id]).slice(0, slotsOf(D)); D.run.stash = D.run.stash.filter(id => !D.run.modules.includes(id)); }
   if (o.licences) (o.licences === 'all' ? [...BY_NAME.keys()] : o.licences).forEach(n => BY_NAME.has(n) && grantLicence(D, n));
   if (o.pressure) { D.meta.pressure += o.pressure; D.meta.pressureEarned += o.pressure; }

@@ -8,6 +8,7 @@ import { holdCap, lockLen } from './holds';
 import { scoreAt } from './score';
 import { TONIC_IDS, hullHas, type DSave, type TonicId } from './state';
 import { perk } from './perks';
+import { currentLuck } from './currents';
 
 const P = PACING;
 type Rng = () => number;
@@ -30,7 +31,7 @@ export const pityForced = (s: DSave) => pityNext(s) >= pityHard(s);
 
 /* ---------- Luck right now ---------- */
 /** Luck for the next press: Sonar and picks, Lucky Brine and pity, doubled on a bonus sounding. */
-export const luckNow = (s: DSave) => (luckOf(s) + (s.run.tonics.brine > 0 ? P.tonics.brine.luck : 0) + pityLuck(s)) * (isBonus(s) ? P.bonus.luck : 1);
+export const luckNow = (s: DSave) => (luckOf(s) + currentLuck(s) + (s.run.tonics.brine > 0 ? P.tonics.brine.luck : 0) + pityLuck(s)) * (isBonus(s) ? P.bonus.luck : 1);
 /** Salvage multiplier from hooks for the next press: bonus soundings and the Magnet. */
 export const hookSalvage = (s: DSave) => (isBonus(s) ? P.bonus.salvage : 1) * (s.run.tonics.magnet > 0 ? P.tonics.magnet.salvage : 1);
 

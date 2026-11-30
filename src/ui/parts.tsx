@@ -65,6 +65,13 @@ export function Hist({ log }: { log: { k: number }[] }) {
 
 export function Row({ row }: { row: HaulRow }) {
   const { b, isNew, animate } = row;
+  if (row.hidden) return (
+    <li className={`row unk dark ${animate ? 'in' : ''}`} data-dark="">
+      <span className="ico" aria-hidden="true" />
+      <span className="nm"><span className="ld"><span className="sig">??</span><span>{'~'.repeat(Math.min(16, b.name.length))}</span><i aria-hidden="true" /></span><span className="ds">Blackout: revealed when the reveal ends.</span></span>
+      <span className="pts">+?</span>
+    </li>
+  );
   if (row.unknown) return (
     <li className={`row unk ${animate ? 'in' : ''}`} style={cssVars({ '--c': badgeColor(b.ep) })} data-unknown={b.name}>
       <Icon b={b} />

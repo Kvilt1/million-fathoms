@@ -59,6 +59,8 @@ export function createScene(cv: HTMLCanvasElement, opts: { reduced: boolean; onD
   for (let i = 0; i < 20; i++) life.push({ k: 'glow', u: rnd(2.8, 6.8), x: rnd(), v: rnd(-.01, .01), n: 2 + rnd(5) | 0, p: rnd(9), c: [2, 6, 2][rnd(3) | 0] });
   for (let i = 0; i < 8; i++) life.push({ k: 'tendril', u: rnd(4, 6.8), x: rnd(), v: rnd(-.003, .003), len: 6 + rnd(9) | 0, p: rnd(9), c: [5, 3, 4][rnd(3) | 0] });
   for (let i = 0; i < 3; i++) life.push({ k: 'angler', u: rnd(5, 6.7), x: rnd(), v: rnd(.004, .009) * (i % 2 ? 1 : -1), p: rnd(9) });
+  /** Bestiary creatures passing through: drawn over the life, then gone. */
+  const visitors: { lines: string[]; name: string; color: string; u: number; t0: number; ms: number }[] = [];
   const rocks = Array.from({ length: 80 }, () => rnd());
   const beacons = Array.from({ length: 6 }, () => ({ x: rnd(.15, .95), p: rnd(9), h: 2 + rnd(5) | 0 }));
 
@@ -261,6 +263,7 @@ export function createScene(cv: HTMLCanvasElement, opts: { reduced: boolean; onD
       // still mode: jump straight to the target and redraw only when something changed
       if (st.lead !== st.target || st.cam !== st.target) { st.lead = st.cam = st.target; dirty = true; }
       if (drawnTier !== api.tierNow) dirty = true;
+      if (visitors.some(v => now - v.t0 > v.ms)) dirty = true;
       if (!dirty) return;
     } else time += dt;
     dirty = false; drawnTier = api.tierNow;
@@ -282,6 +285,15 @@ export function createScene(cv: HTMLCanvasElement, opts: { reduced: boolean; onD
       if (l.k === 'school') school(l); else if (l.k === 'jelly') jelly(l); else if (l.k === 'glow') glow(l); else if (l.k === 'tendril') tendril(l); else angler(l);
     }
     drawTrench();
+    // bestiary visitors cross left to right near the lead (and hold still with reduced motion), name above
+    for (let i = visitors.length - 1; i >= 0; i--) {
+      const v = visitors[i], p = (now - v.t0) / v.ms;
+      if (p >= 1) { visitors.splice(i, 1); continue; }
+      const w = Math.max(...v.lines.map(l => l.length)) * CW, x = reduced ? W * .62 - w / 2 : lerp(-w, W, p), y = yOf(v.u) + (reduced ? 0 : Math.sin(time * 1.1) * 6);
+      const a = reduced ? 1 : clamp(Math.min(p * 8, (1 - p) * 8), 0, 1);
+      ctx.fillStyle = hexA(v.color, .9 * a); art(v.lines, x, y);
+      ctx.fillStyle = hexA(AMBER_HI, .55 * a); text(v.name, x, y - CH * 1.2);
+    }
     // marine snow: specks that streak into bars when the lead drops fast
     const fast = Math.abs(vel);
     for (const p of snow) {
@@ -304,6 +316,8 @@ export function createScene(cv: HTMLCanvasElement, opts: { reduced: boolean; onD
     sink(u: number, k?: number) { st.target = u; if (k) st.k = k; opts.onDepth(u); },
     ping() { if (!reduced) st.ring.push({ t: 0 }); },
     setBest(u: number | null) { st.best = u; dirty = true; },
+    /** A bestiary creature swims across at the lead's depth for `ms`. */
+    spawn(lines: string[], name: string, color: string, ms = 9000) { visitors.push({ lines, name, color, u: st.target + .12, t0: performance.now(), ms }); if (visitors.length > 3) visitors.shift(); dirty = true; },
   };
   return api;
 }

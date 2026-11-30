@@ -4,7 +4,8 @@
    best rolls and stats carry over, and its XP becomes starting Pressure. The v1 key is never deleted. */
 import { LEVELS, depthOf, gain } from './levels';
 import { PACING } from './pacing';
-import { freshSave, HULL_IDS, type DSave, type DLog, type DBest, type HullId } from './state';
+import { freshSave, HULL_IDS, CURRENT_IDS, type DSave, type DLog, type DBest, type HullId, type CurrentId } from './state';
+import { BEAST } from './bestiary';
 import { pressureFor } from './prestige';
 import { BY_NAME } from '../game/score';
 import { isModId, type ModId } from './modules';
@@ -95,6 +96,10 @@ export function parseDescent(raw: string | null): DSave {
     m.hull = [...new Set((Array.isArray(m.hull) ? m.hull : []).filter((id: unknown): id is HullId => HULL_IDS.includes(id as HullId)))];
     m.dives = Math.floor(m.dives); m.slack = Math.floor(m.slack); m.carry = Math.min(P.luck.max, m.carry);
     r.at = Math.floor(r.at); if (r.at >= r.depth) r.at = 0;
+    // currents and the bestiary
+    r.current = CURRENT_IDS.includes(r.current as CurrentId) ? r.current : null; r.curLeft = r.current ? Math.min(P.currents.dur, r.curLeft) : 0;
+    r.curIn = Math.min(P.currents.every * 2, r.curIn);
+    m.beasts = Object.fromEntries(Object.entries(m.beasts).filter(([k, v]) => BEAST[k] && typeof v === 'number' && v > 0).map(([k, v]) => [k, Math.floor(v as number)]));
     // the Daily Sounding: whole counters, at most 10 well-formed rolls, a valid lock
     const dl = m.daily, isRoll = (x: unknown) => isObj(x) && ['n', 't', 'k', 'h'].every(k => typeof x[k] === 'number' && Number.isFinite(x[k] as number));
     for (const k of ['no', 'holds', 'streak', 'last', 'freezes', 'best', 'days'] as const) dl[k] = Math.floor(dl[k]);

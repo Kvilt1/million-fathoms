@@ -70,7 +70,7 @@ export function speedsOf(s: DSave): DSpeed[] {
 }
 /** The chosen speed if it's unlocked, else the fastest unlocked one below it. */
 export function speedOf(s: DSave): DSpeed {
-  if (s.run.tonics.tide > 0) return 'turbo';
+  if (s.run.tonics.tide > 0 || s.run.current === 'vent') return 'turbo';
   const ok = speedsOf(s), order: DSpeed[] = ['show', 'fast', 'turbo'];
   for (let i = order.indexOf(s.opts.speed); i >= 0; i--) if (ok.includes(order[i])) return order[i];
   return 'show';

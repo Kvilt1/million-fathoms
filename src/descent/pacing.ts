@@ -134,6 +134,20 @@ export const PACING = {
     keep: [3, 10], licence: 0.2, archivist: [0.1, 0.25, 0.5], mastery: 2, perks: 2,
     depth: [2, 3],
   },
+  /** Currents: one starts after about `every` seconds of play (± `jitter` of it) and runs for `dur` seconds of
+      play. Red Tide: a roll with a 7 pays XP × `tide`. Thermal Vent: Turbo speed and Salvage × `vent`. Whale
+      Song: a palindrome pays XP × `whale`. Brine Pool: Luck + `brine`. Blackout: badges stay hidden until
+      the reveal ends, for XP × `blackout`. */
+  currents: { every: 480, jitter: 0.25, dur: 90, tide: 3, vent: 1.5, whale: 5, brine: 1, blackout: 2 },
+  /** The bestiary: a creature's first sighting pays `nodules` Nodules; seeing every creature of a zone
+      grants that zone's perk forever. */
+  bestiary: {
+    nodules: 2,
+    perks: [
+      { kind: 'luck', v: 0.1, text: 'Luck +0.1' }, { kind: 'salvage', v: 0.1, text: '+10% Salvage' }, { kind: 'mult', v: 0.1, text: '+10% MULT' },
+      { kind: 'crate', v: 0.5, text: 'Crates drift down 50% more often' }, { kind: 'holdCap', v: 1, text: 'Store 1 more Hold charge' }, { kind: 'mult', v: 0.25, text: '+25% MULT' },
+    ] as { kind: PerkKind; v: number; text: string }[],
+  },
   /** The Daily Sounding: number #1 is the UTC date `epoch`; `rolls` numbers with `holds` Holds. Finishing
       a day pays `nodules` Nodules, `perDay` more for each day of streak up to a `week`; every `week`th day
       also pays a rare module and a streak freeze (up to `maxFreezes`), and a freeze covers a missed day. */

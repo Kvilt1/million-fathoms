@@ -231,6 +231,15 @@ canvas#fx { pointer-events: none; z-index: 40; }
 /* Fever: the scene runs hot */
 html.fever #scene { filter: sepia(.5) saturate(2.4) hue-rotate(-28deg) brightness(1.08); }
 html.fever .xpline b.m { color: var(--red); }
+/* Currents: a chip in the current's colour, and a tint on the scene while it runs */
+.hooks .cur { color: var(--bg); background: var(--c); padding: 0 6px; }
+.hooks .cur b { color: var(--bg); }
+html[data-current=tide] #scene { filter: sepia(.6) saturate(2.6) hue-rotate(-40deg); }
+html[data-current=vent] #scene { filter: sepia(.4) saturate(1.8) brightness(1.25); }
+html[data-current=whale] #scene { filter: sepia(.3) hue-rotate(150deg) saturate(1.5); }
+html[data-current=brine] #scene { filter: sepia(.3) hue-rotate(215deg) saturate(1.6); }
+html[data-current=blackout] #scene { filter: brightness(.45) grayscale(.6); }
+.row.dark .nm, .row.dark .pts { color: var(--faint); }
 /* Flotsam: a crate drifts down the scene's left gutter */
 .drop { position: fixed; z-index: 40; left: clamp(70px, 7vw, 120px); top: 42vh; padding: 0; color: var(--t2); background: none; border: 0; font: inherit; font-size: 18px; line-height: 1; white-space: pre; text-align: left; cursor: pointer; text-shadow: 0 0 8px color-mix(in srgb, var(--t2) 60%, transparent); animation: drift 1.6s cubic-bezier(.3, .05, .5, 1) both, bob 2.4s 1.6s ease-in-out infinite; }
 .drop:hover { color: var(--amber-hi); }
@@ -276,6 +285,21 @@ html.fever .xpline b.m { color: var(--red); }
 .opts .opt { background: none; border: 0; padding: 0 2px; font: inherit; color: var(--dim); cursor: pointer; }
 .opts .opt.on { color: var(--bg); background: var(--amber); }
 .opts .opt:focus-visible { outline: 1px dashed var(--amber); }
+/* The bestiary, under the sets */
+.btitle { margin: 18px 0 4px; font-weight: normal; font-size: 22px; color: var(--amber-hi); }
+.btitle span { color: var(--dim); font-size: 17px; margin-left: 8px; }
+.zones { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 10px; }
+.zone { display: grid; gap: 4px; align-content: start; padding: 6px 10px; background: var(--well); border-left: 2px solid var(--line); }
+.zone.full { border-left-color: var(--c); }
+.zone h4 { margin: 0; font-weight: normal; font-size: 20px; color: var(--c); display: flex; justify-content: space-between; }
+.zone h4 span { color: var(--faint); font-size: 15px; }
+.zone .perk { margin: 0 0 4px; color: var(--faint); font-size: 16px; }
+.zone .perk.on { color: var(--c); }
+.beast { display: grid; grid-template-columns: 11ch minmax(0, 1fr) auto; gap: 8px; align-items: center; color: var(--faint); font-size: 16px; }
+.beast pre { margin: 0; font: inherit; font-size: 12px; line-height: 1; color: var(--faint); white-space: pre; overflow: hidden; }
+.beast.seen pre { color: var(--c); }
+.beast.seen .nm { color: var(--amber-hi); }
+.beast .ct { color: var(--dim); text-align: right; }
 /* The Daily Sounding: its page in the Dives tab, and its strip under Roll */
 .dtitle { margin: 0 0 4px; font-weight: normal; font-size: 24px; color: var(--amber-hi); }
 .dtitle span { color: var(--dim); font-size: 17px; margin-left: 8px; }

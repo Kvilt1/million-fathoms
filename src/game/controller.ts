@@ -40,7 +40,7 @@ export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', ch
 export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'rig', 'contracts', 'hull', 'dives', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
 export type MetaView = { text: string } | { zone: string; fm: number; pct: number; depth?: number };
 /** A haul row. `unknown` (Descent) is a badge that triggered but isn't licensed, so it paid no XP. */
-export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string; unknown?: boolean }
+export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string; unknown?: boolean; /** Blackout: shown without its name until the reveal ends */ hidden?: boolean }
 /** The badge being revealed right now, or the closing outranked line. */
 export type NowView = { key: number; b: Badge; isNew: boolean; style: HLStyle; unknown?: boolean } | { key: number; outranked: Badge[] };
 export type FinishView = { r: Result };
@@ -65,7 +65,7 @@ export interface View {
 }
 export const V: View = {
   mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
-  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0, job: null, archive: 0, pressure: 0, gain: 0, dives: 0, autoOwned: false, at: 1, depth: 1, slack: 0, bonusIn: 9, pity: 0, pityMax: 35, heat: 0, fever: false, crates: 0, tonics: [] }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null, near: null, crate: null, drop: 0, auto: false, logbook: null, session: null,
+  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0, job: null, archive: 0, pressure: 0, gain: 0, dives: 0, autoOwned: false, at: 1, depth: 1, slack: 0, current: null, bonusIn: 9, pity: 0, pityMax: 35, heat: 0, fever: false, crates: 0, tonics: [] }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null, near: null, crate: null, drop: 0, auto: false, logbook: null, session: null,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',

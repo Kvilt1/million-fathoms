@@ -14,6 +14,8 @@ export type ShopId = typeof SHOP_IDS[number];
 export const HULL_IDS = ['fast', 'turbo', 'auto', 'auto2', 'offline', 'luck', 'bonus8', 'hold2', 'carry', 'keep3', 'keepMod', 'lic20', 'keep10',
   'arch1', 'arch2', 'arch3', 'mastery2', 'perks2', 'depth2', 'depth3', 'selector', 'trench'] as const;
 export type HullId = typeof HULL_IDS[number];
+export const CURRENT_IDS = ['tide', 'vent', 'whale', 'brine', 'blackout'] as const;
+export type CurrentId = typeof CURRENT_IDS[number];
 export interface DBest { n: number; total: number; tier: number }
 /** One logged roll: number, depth, EP, tier, new badges, and the XP it paid. */
 export interface DLog { n: number; d: number; t: number; k: number; f: number; x: number }
@@ -58,6 +60,7 @@ export interface Run {
   /** flotsam crates waiting, and rolls left on each tonic */ crates: number; tonics: Record<TonicId, number>;
   /** active contracts, rolls until each empty slot gets a new one, and the last contract id */ contracts: Contract[]; cwait: number[]; cseq: number;
   /** the depth chosen with the Hull's depth selector (0: the deepest opened) */ at: number;
+  /** the current running (null: none), seconds of play it has left, and seconds of play until the next */ current: CurrentId | null; curLeft: number; curIn: number;
 }
 export interface Meta {
   /** lifetime Descent rolls, EP and rolls per tier, and the latest 300 rolls, newest first */
@@ -72,6 +75,7 @@ export interface Meta {
   /** Hull nodes owned, dives finished by resurfacing, Luck carried from the last dive, and slack-water rolls left */
   hull: HullId[]; dives: number; carry: number; slack: number;
   /** the Daily Sounding */ daily: Daily;
+  /** creatures sighted and how often */ beasts: Record<string, number>;
 }
 export interface DOpts { /** chosen speed; the Winch decides what's unlocked */ speed: DSpeed; /** the Auto-sounder gives rolls of this tier and up the full show (7: none) */ autoShow: number }
 export interface DSave { v: 2; run: Run; meta: Meta; opts: DOpts }
@@ -86,11 +90,12 @@ export const freshRun = (): Run => ({
   holds: 0, mulls: 0, lock: [],
   bonusIn: PACING.bonus.every - 1, pity: 0, heat: 0, fever: false, crates: 0, tonics: { brine: 0, tide: 0, magnet: 0 },
   contracts: [], cwait: [], cseq: 0, at: 0,
+  current: null, curLeft: 0, curIn: PACING.currents.every,
 });
 export const freshMeta = (): Meta => ({
   rolls: 0, life: 0, tiers: [0, 0, 0, 0, 0, 0, 0], log: [], best: {}, badges: {}, last: null,
   pressure: 0, pressureEarned: 0, play: 0, seen: 0, nodules: 0, slots: 0, hull: [], dives: 0, carry: 0, slack: 0,
-  daily: { no: 0, rolls: [], holds: 0, lock: [], streak: 0, last: 0, freezes: 0, best: 0, days: 0 },
+  daily: { no: 0, rolls: [], holds: 0, lock: [], streak: 0, last: 0, freezes: 0, best: 0, days: 0 }, beasts: {},
 });
 export const freshSave = (): DSave => ({ v: 2, run: freshRun(), meta: freshMeta(), opts: { speed: 'show', autoShow: 4 } });
 /** Whether a Hull node is owned. */

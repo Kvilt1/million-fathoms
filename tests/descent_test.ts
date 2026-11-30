@@ -17,6 +17,8 @@ import { parseDescent, serializeDescent, loadDescent, saveDescentNow, migrateV1,
 import { freshSave, diveAt, HULL_IDS } from '../src/descent/state';
 import { resurface, resurfaceGain, buyHull, hullState, hullCost, archivistMult, keptLicences, BRANCHES, NODE } from '../src/descent/prestige';
 import { away, awayRolls, slackFor, autoEvery } from '../src/descent/offline';
+import { CURRENTS, currentTerms, currentSalvage, currentLuck, tickCurrent } from '../src/descent/currents';
+import { BEASTS, beastFor, sight, zoneDone, zoneBeasts } from '../src/descent/bestiary';
 import { dayNo, dayDate, untilNext, dailyBase, dailyNumber, syncDay, drawDaily, recordDaily, toggleDailyLock, dailyDone, dailyTotal, holdsLeft, shareLine, TIER_MARK } from '../src/descent/daily';
 import { salvageBase, shopCost, buyShop, luckOf, speedsOf, speedOf, winchFactor, licenceCost, buyLicence, grantLicence, isLicensed, steadiestUnlicensed } from '../src/descent/economy';
 import { chooseNumber, seededDice, soundings, seeded } from '../src/descent/sounding';
@@ -202,7 +204,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(one('penny', pc)!.v === pc.paid.filter(b => b.tier === 0).length && pc.paid.filter(b => b.tier === 0).length === 2, 'Penny Pincher: +1 per licensed Common badge that pays (Odd, Heterogeneous)');
   ok(one('ballast', lo)!.v === 1.5 && one('ballast', hi) === null, `Ballast: ×1.5 on Trash and Common rolls only (${lowN} at depth 3)`);
   // in a settled roll: MULT = (1 + adds) × muls, and base modules add to the paid EP
-  const s = freshSave(); s.run.shop.ballast = 2; s.run.modules = ['prime', 'echo', 'hotHand']; s.run.streak = 1; s.run.cwait = [99, 99, 99];
+  const s = freshSave(); s.run.shop.ballast = 2; s.run.modules = ['prime', 'echo', 'hotHand']; s.run.streak = 1; s.run.cwait = [99, 99, 99]; s.meta.beasts.gull = 1;
   const r = scoreAt(7, 1), b = settleRoll(s, r, { dt: 0, rng: seeded(1) });
   const hot = r.tier >= 2 ? .5 * 2 : 0;
   ok(b.paidEp === 1200 && b.base === 2200 && near(b.mult, (1 + .2 + hot) * 3) && b.xp === Math.round(2200 * b.mult) && b.fires.map(f => f.id).join() === (hot ? 'prime,echo,hotHand' : 'prime,echo'), `a roll of 7 with Prime Directive, Echo Chamber and Hot Hand: ${b.base} EP × ${b.mult.toFixed(2)} = ${b.xp} XP`);
@@ -474,6 +476,42 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(x1.terms.some(t => t.src === 'Slack water') && sl.meta.slack === 0 && !termsFor(sl).some(t => t.src === 'Slack water'), 'it counts down one roll at a time');
   ok(away(freshSave(), 30, seededDice(1)) === null, 'a short absence changes nothing');
 }
+/* ---------- Currents ---------- */
+{
+  const s = freshSave(), rng = seeded(11);
+  ok(s.run.current === null && s.run.curIn === PACING.currents.every, 'a dive starts 8 minutes of play from its first current');
+  let t = 0, ev = tickCurrent(s, 0, rng);
+  while (!ev.start && t < 1000) { ev = tickCurrent(s, 5, rng); t += 5; }
+  ok(ev.start !== null && t === 480 && s.run.current === ev.start && s.run.curLeft === 90, `a current starts after 480 s of play (${CURRENTS[ev.start!].name})`);
+  let u = 0; do { ev = tickCurrent(s, 5, rng); u += 5; } while (!ev.end && u < 1000);
+  ok(u === 90 && s.run.current === null && s.run.curIn >= 360 && s.run.curIn <= 600, `it runs 90 s of play, and the next comes in ${s.run.curIn} s`);
+  const c = freshSave(), m = (id: typeof c.run.current, n: number, d = 6) => { c.run.current = id; return multOf(currentTerms(c, scoreAt(n, d))); };
+  ok(m('tide', 172) === 3 && m('tide', 123) === 1 && m('whale', 12321) === 5 && m('whale', 12345) === 1 && m('blackout', 5) === 2 && m(null, 777) === 1, 'Red Tide ×3 on a 7, Whale Song ×5 on a palindrome, Blackout ×2');
+  c.run.current = 'vent'; ok(currentSalvage(c) === 1.5 && speedOf(c) === 'turbo', 'Thermal Vent: Turbo speed and ×1.5 Salvage');
+  const l0 = luckNow(c); c.run.current = 'brine'; ok(currentLuck(c) === 1 && Math.abs(luckNow(c) - l0 - 1) < 1e-9, 'Brine Pool: Luck +1');
+  const st = freshSave(); st.run.curIn = 1; st.run.licences.push('Seven');
+  const b1 = settleRoll(st, scoreAt(7, 1), { dt: 2, rng: seeded(3) });
+  st.run.current = 'tide'; const b2 = settleRoll(st, scoreAt(7, 1), { dt: 2, rng: seeded(3) });
+  ok(b1.current.start !== null && b2.terms.some(t => t.src === 'Red Tide' && t.v === 3), 'settle starts a current after the roll; the next roll is under it');
+}
+/* ---------- The bestiary ---------- */
+{
+  ok(BEASTS.length === 30 && [1, 2, 3, 4, 5, 6].every(z => zoneBeasts(z).length === 5) && new Set(BEASTS.map(b => b.id)).size === 30, 'the bestiary: 6 zones of 5 creatures');
+  const found = new Set<string>();
+  for (let d = 1; d <= 5; d++) for (let n = 0; n < 10 ** d; n++) { const b = beastFor(scoreAt(n, d)); if (b) found.add(b.id); }
+  for (let n = 0; n <= 1000000 && found.size < 30; n += n < 20000 ? 1 : 997) { const b = beastFor(scoreAt(n, 6)); if (b) found.add(b.id); }
+  const miss = BEASTS.filter(b => !found.has(b.id)).map(b => b.name);
+  ok(!miss.length, `every creature can be seen at its depth${miss.length ? ': missing ' + miss.join(', ') : ''}`);
+  ok(beastFor(scoreAt(7, 1))!.name === 'Gull' && beastFor(scoreAt(2, 1))!.name === 'Flying Fish' && beastFor(scoreAt(6, 1)) === null && beastFor(scoreAt(12321, 5)) !== null, 'a roll shows the rarest creature it matches, or none');
+  const s = freshSave(), n0 = s.meta.nodules;
+  const a = sight(s.meta, scoreAt(7, 1)), b = sight(s.meta, scoreAt(7, 1));
+  ok(a!.first && !b!.first && s.meta.beasts.gull === 2 && s.meta.nodules === n0 + PACING.bestiary.nodules, 'a first sighting pays 2 Nodules; the next ones count');
+  const l0 = luckOf(s);
+  let done = null; for (const n of [0, 9, 4, 2]) done = sight(s.meta, scoreAt(n, 1))!.done ?? done;
+  ok(done === 1 && zoneDone(s.meta, 1) && Math.abs(luckOf(s) - l0 - PACING.bestiary.perks[0].v) < 1e-9, 'seeing the whole Surface Film grants its perk: Luck +0.1');
+  const st = freshSave(); const br = settleRoll(st, scoreAt(0, 1), { dt: 1, rng: seeded(1) });
+  ok(br.beast?.id === 'strider' && br.beast.first && st.meta.beasts.strider === 1, 'settle records the roll\'s creature');
+}
 /* ---------- The Daily Sounding ---------- */
 {
   ok(dayNo(Date.UTC(2026, 10, 28)) === 1 && dayNo(Date.UTC(2026, 10, 30, 23, 59)) === 3 && dayNo(Date.UTC(2026, 11, 1)) === 4 && dayDate(3) === '2026-11-30', 'Daily #1 is 2026-11-28 (UTC); #3 is 2026-11-30');
@@ -538,6 +576,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0, clamp: 1, lure: 2 }, bonusIn: 4, pity: 12, heat: .4, fever: true, crates: 2, tonics: { brine: 3, tide: 0, magnet: 7 }, holds: 2, mulls: 1, lock: [0, 2], licences: ['Even', 'Odd', 'Single Digit', 'Pair', 'Palindrome', 'Flush'], bought: 3 });
   Object.assign(s.meta, { rolls: 321, life: 999, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1, x: 12000 }], pressure: 2, pressureEarned: 5, hull: ['fast', 'depth2', 'depth3', 'selector'], dives: 3, carry: .2, slack: 40 });
   s.run.at = 2; s.opts.speed = 'fast'; s.opts.autoShow = 5;
+  Object.assign(s.run, { current: 'whale', curLeft: 40, curIn: 0 }); s.meta.beasts = { gull: 3, strider: 1 };
   Object.assign(s.meta.daily, { no: 3, rolls: [{ n: 42, t: 9000, k: 3, h: 0 }, { n: 4242, t: 99, k: 1, h: 2 }], holds: 1, lock: [0, 3], streak: 4, last: 2, freezes: 1, best: 777, days: 6 });
   saveDescentNow(s);
   ok(mem.has(DESCENT_KEY) && !mem.has('million-fathoms-v1') && DESCENT_KEY.endsWith('-v2'), 'Descent saves under its own v2 key, not Classic\'s');
@@ -548,6 +587,8 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   const lic = parseDescent(JSON.stringify({ run: { licences: ['Pair', 'Pair', 'Nope', 7, 'Flush'] } }));
   const mr = parseDescent(JSON.stringify({ meta: { slots: 1, nodules: 4.7 }, run: { modules: ['prime', 'echo', 'nope', 'prime', 'meme', 'ballast', 'hotHand'], stash: ['echo', 'zeroPoint'], offers: ['prime', 'collector'], picks: [{ kind: 'level', level: 2, cards: [{ t: 'module', id: 'mirror' }] }, { kind: 'x', cards: [] }, { kind: 'reel', level: 5, cards: [{ t: 'module', id: 'bogus' }] }], found: ['Pair', 'zzz'] } }));
   ok(mr.run.modules.join() === 'prime,echo,meme,ballast' && mr.run.stash.join() === 'hotHand,zeroPoint' && mr.run.offers.join() === 'collector' && mr.meta.nodules === 4, 'modules repair: known ids once each, extras past the slots go to the stash, offers exclude owned');
+  const cr = parseDescent(JSON.stringify({ run: { current: 'nope', curLeft: 50, curIn: -3 }, meta: { beasts: { gull: 2.5, zzz: 3, crab: 'x' } } }));
+  ok(cr.run.current === null && cr.run.curLeft === 0 && cr.run.curIn >= 0 && JSON.stringify(cr.meta.beasts) === '{"gull":2}', 'currents and the bestiary repair: unknown currents and creatures dropped');
   ok(mr.run.picks.length === 1 && mr.run.found.join() === 'Pair', 'picks and finds repair: broken entries dropped');
   ok(lic.run.licences.join() === 'Pair,Flush' && parseDescent(JSON.stringify({ run: {} })).run.licences.length === 13, 'licences repair: unknown names and repeats dropped; a save without them starts with the starter set');
   const behind = parseDescent(JSON.stringify({ ...s, run: { ...s.run, level: 1, depth: 1, xp: TABLE[7].start } }));

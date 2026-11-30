@@ -331,7 +331,7 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   expect(await dp.evaluate(() => MF.descent.state.run.lock.join() === '0' && !document.querySelectorAll('#reels .reel.held')[1]), 'the last open reel can\'t be locked');
   const r0 = await dp.evaluate(() => MF.descent.state.meta.rolls);
   await dp.keyboard.press('Space'); await settle(dp);
-  const h1 = await dp.evaluate(() => ({ n: MF.descent.state.meta.last.n, holds: MF.descent.state.run.holds, lock: MF.descent.state.run.lock.length, held: document.querySelectorAll('#reels .reel.held').length, rolls: MF.descent.state.meta.rolls, ups: MF.descent.last.events.length }));
+  const h1 = await dp.evaluate(() => ({ n: MF.descent.state.meta.last.n, holds: MF.descent.state.run.holds, lock: MF.descent.state.run.lock.length, held: document.querySelectorAll('#reels .reel.held').length, rolls: MF.descent.state.meta.rolls, ups: MF.descent.last.events.length + MF.descent.last.contracts.filter(c => c.reward.t === 'hold').length }));
   expect(h1.n < 10 && h1.holds === Math.min(1, h1.ups) && !h1.lock && !h1.held && h1.rolls === r0 + 1, `the held press keeps the 0 and rolls ${h1.n}, spending the charge (${JSON.stringify(h1)})`);
   await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
   // Mulligans: a window after the reels stop; Space keeps the number, G throws it back and sounds again
@@ -482,6 +482,25 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.keyboard.press('Escape'); await dp.waitForTimeout(100);
   expect(/^Million Fathoms #9  [.:\-=+#@]{10}  [\d,]+ EP  1 hold$/.test(ds2.open || '') && /^streak 1 day/.test(ds2.streak || '') && ds2.nod === dv0.nod + 3 && ds2.xp === dv0.xp && ds2.rolls === dv0.rolls && !ds2.strip && copied, `Daily done: "${ds2.open}" (${copied}), +3 Nodules, and the dive's XP and rolls untouched`);
   expect(await reelCount(dp) === (dv0.depth === 6 ? 7 : dv0.depth) && await dp.evaluate(() => document.getElementById('dStart') === null), 'after the Daily the console is back on the dive');
+  // currents: a Blackout hides the badges during the reveal for ×2 XP, and its chip and tint show on the console
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); MF.descent.give({ current: 'blackout', curLeft: 90 }); });
+  await dp.waitForTimeout(100);
+  const cu0 = await dp.evaluate(() => ({ chip: document.getElementById('hCur')?.textContent, attr: document.documentElement.dataset.current, beasts: Object.values(MF.descent.state.meta.beasts).reduce((a, b) => a + b, 0) }));
+  await dp.evaluate(() => { MF.play(2); });
+  await dp.waitForSelector('#haul [data-dark]', { timeout: 10000 });
+  const cuDark = await dp.evaluate(() => ({ dark: document.querySelectorAll('#haul [data-dark]').length, lit: document.querySelectorAll('#reels .lit, #reels .hl').length }));
+  await dp.screenshot({ path: `${OUT}/d9-blackout.png` });
+  await settle(dp); await dp.waitForTimeout(150);
+  const cu1 = await dp.evaluate(() => ({ dark: document.querySelectorAll('#haul [data-dark]').length, rows: document.querySelectorAll('#haul .row').length, terms: MF.descent.last?.terms.map(t => t.src), beasts: Object.values(MF.descent.state.meta.beasts).reduce((a, b) => a + b, 0) }));
+  expect(/^Blackout \d+s$/.test(cu0.chip || '') && cu0.attr === 'blackout' && cuDark.dark > 0 && cu1.dark === 0 && cu1.rows > 0 && (cu1.terms || []).includes('Blackout'), `Blackout: chip "${cu0.chip}", ${cuDark.dark} masked row(s) during the reveal, all ${cu1.rows} shown after, ×2 in MULT`);
+  // the bestiary: a prime always shows a creature at its depth, and the Sets pane draws what's been seen
+  expect(cu1.beasts === cu0.beasts + 1, `a prime roll shows a creature (${cu0.beasts} -> ${cu1.beasts} sightings)`);
+  await dp.evaluate(() => MF.descent.give({ current: null, beasts: { gull: 1 } }));
+  await dp.keyboard.press('s'); await dp.waitForTimeout(200);
+  const bz = await dp.evaluate(() => ({ n: document.getElementById('bestiaryN')?.textContent, zones: document.querySelectorAll('#bestiary .zone').length, gull: document.querySelector('#bestiary [data-beast=gull]')?.classList.contains('seen'), attr: document.documentElement.dataset.current ?? null }));
+  await dp.screenshot({ path: `${OUT}/d10-bestiary.png` });
+  await dp.keyboard.press('Escape'); await dp.waitForTimeout(100);
+  expect(/^\d+\/30$/.test(bz.n || '') && bz.zones === 6 && bz.gull && bz.attr === null, `Sets pane: the bestiary (${bz.n}) in 6 zones, the Gull drawn; the current's tint is gone when it ends`);
   await dp.click('[data-mode=classic]'); await dp.waitForTimeout(200);
   expect(await reelCount(dp) === 7 && await dp.isVisible('#sRolls') && !(await dp.$('#lvl')), 'switching back to Classic restores seven reels and Classic stats');
   // dev Level table with #dev

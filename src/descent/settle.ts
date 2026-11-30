@@ -12,6 +12,9 @@ import { grantCharges } from './holds';
 import { afterRoll, hookSalvage, type HookEvents } from './hooks';
 import { perk, masteryMult, hitsOf, CASINO } from './perks';
 import { archivistMult } from './prestige';
+import { currentTerms, currentSalvage, tickCurrent } from './currents';
+import { sight } from './bestiary';
+import type { CurrentId } from './state';
 import { fillContracts, progressContracts } from './contracts';
 import type { Contract } from './state';
 import { SETS, setDone, completeSets, type BadgeSet } from '../game/sets';
@@ -35,6 +38,8 @@ export interface Breakdown {
   /** bonus sounding, pity, Fever, flotsam and tonics */ hooks: HookEvents;
   /** EP that mastery stars and the Casino perk added to the licensed paid EP */ boost: number;
   /** contracts this roll finished (already paid) */ contracts: Contract[];
+  /** a current that started or ended after this roll */ current: { start: CurrentId | null; end: CurrentId | null };
+  /** the creature this roll showed: a first sighting, and the bestiary zone it completed */ beast: ReturnType<typeof sight>;
 }
 export interface Env { /** seconds of play since the last press, capped */ dt: number; /** draws pick cards and flotsam */ rng: Rng }
 
@@ -84,12 +89,13 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   const casino = perk(meta, 'casino'), boosted = (b: { name: string; ep: number }) => b.ep * masteryMult(hitsOf(meta, b.name)) * (CASINO.has(b.name) ? 1 + casino : 1);
   const paid = r.paid.filter(b => lic.has(b.name)), rawEp = paid.reduce((a, b) => a + b.ep, 0), paidEp = Math.round(paid.reduce((a, b) => a + boosted(b), 0));
   const fires = fireAll(run.modules, { r, earned: r.earned.filter(licd), paid, outranked: r.outranked.filter(licd), streak: run.streak, found: run.found.length });
-  const statics = termsFor(s), staticMult = multOf(statics);
+  const statics = [...termsFor(s), ...currentTerms(s, r)], staticMult = multOf(statics);
   const terms: Term[] = [...statics, ...fires.flatMap(f => f.kind === 'base' ? [] : [{ src: f.src, kind: f.kind, v: f.v }])];
   const base = paidEp + fires.reduce((a, f) => a + (f.kind === 'base' ? f.v : 0), 0), mult = multOf(terms), xp = Math.round(base * mult);
-  const salvage = salvageBase(r.total, r.d) * salvageMult(s) * hookSalvage(s);
+  const salvage = salvageBase(r.total, r.d) * salvageMult(s) * hookSalvage(s) * currentSalvage(s);
   run.salvage += salvage;
   const fever = run.fever, hooks = afterRoll(s, r.tier, { dt: env.dt, rng: env.rng });
+  const current = tickCurrent(s, env.dt, env.rng), beast = sight(meta, r);
   const before: Progress = { level: run.level, depth: run.depth, xp: run.xp }, g = gain(before, xp);
   run.level = g.p.level; run.depth = g.p.depth; run.xp = g.p.xp;
   // every level-up queues a pick; the one that adds a reel offers rare modules
@@ -103,5 +109,5 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   const contracts = progressContracts(s, { tier: r.tier, earned: r.earned.map(b => b.name), fresh: fresh.size, xp, salvage, fever, roll: run.rolls });
   meta.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size, x: xp });
   if (meta.log.length > 300) meta.log.length = 300;
-  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets, hooks, boost: paidEp - rawEp, contracts };
+  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets, hooks, boost: paidEp - rawEp, contracts, current, beast };
 }

@@ -7,6 +7,7 @@ import { openPick, mulligan, keep, crate, setAuto, leaveDaily, D } from '../../d
 import { dailyTotal, holdsLeft, TIER_MARK } from '../../descent/daily';
 import { MOD } from '../../descent/modules';
 import { PACING } from '../../descent/pacing';
+import { cssVars } from '../parts';
 
 /** [####......] for a value out of a maximum. */
 const meter = (v: number, max: number, n = 8) => { const f = Math.max(0, Math.min(n, Math.round(v / max * n))); return '[' + '#'.repeat(f) + '.'.repeat(n - f) + ']'; };
@@ -20,6 +21,7 @@ export function Hooks() {
       <span className={'chip' + (h.bonusIn === 0 ? ' gold' : '')} id="hBonus">{h.bonusIn === 0 ? 'BONUS next' : `bonus in ${h.bonusIn}`}</span>
       <span className={'chip' + (h.pity >= PACING.pity.soft - 1 ? ' warm' : '')} id="hPity" title={`Rolls since an Epic or better. From ${PACING.pity.soft}, +Luck every roll; roll ${h.pityMax} is a guaranteed Epic+`}>pity <b>{meter(h.pity, h.pityMax - 1)}</b></span>
       <span className={'chip' + (h.fever ? ' fever' : '')} id="hHeat">{h.fever ? <>FEVER ×{F.mult} <b>{meter(h.heat - F.end, F.start - F.end)}</b></> : <>heat <b>{meter(h.heat, F.start)}</b></>}</span>
+      {h.current && <span className="chip cur" id="hCur" data-current={h.current.id} style={cssVars({ '--c': TIERS[h.current.c].color })} title={`Current: ${h.current.what}`}>{h.current.name} <b>{h.current.left}s</b></span>}
       {h.crates > 0 && <button className="chip crate" id="hCrate" onClick={() => crate()}>crate{h.crates > 1 ? ` x${h.crates}` : ''} [c]</button>}
       {h.tonics.map(t => <span key={t.id} className="chip tonic" data-tonic={t.id}>{t.name} <b>{t.left}</b></span>)}
       {h.slack > 0 && <span className="chip gold" id="hSlack" title="Back after a long break: XP ×2">slack water <b>×{PACING.slack.mult}</b> {h.slack}</span>}
