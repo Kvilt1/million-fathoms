@@ -3,6 +3,9 @@
    table with #dev) plays the real rules against it and reports minutes to each milestone. */
 import { HEAT } from '../engine/music/score';
 
+/** What a set perk changes. */
+export type PerkKind = 'casino' | 'luck' | 'mult' | 'holdCap' | 'bonus' | 'crateNod' | 'pityHard' | 'feverBurn' | 'crate' | 'findNod' | 'licence' | 'salvage' | 'pitySoft' | 'reelMull' | 'tonic';
+
 export const PACING = {
   /** Levels per depth. The last level-up at a depth adds the next reel. */
   levelsPerDepth: 5,
@@ -12,8 +15,8 @@ export const PACING = {
       MULT grows over a run, so requirements must grow faster than EP does. Tuned with the pacing bot:
       a first dive takes its first pick (and module) at about 1 minute, reaches reel 2 in about 4, reel 3
       in about 15 and reel 4 in about 45. */
-  levelBase: 12000,
-  levelGrowth: 1.45,
+  levelBase: 15000,
+  levelGrowth: 1.7,
   sigFigs: 2,
 
   /** Salvage per roll: ceil(sqrt(EP ÷ the depth's median EP)). A median roll pays 1, a 100× roll 10. */
@@ -81,7 +84,7 @@ export const PACING = {
       burns `burn` a roll and only rolls of tier `hot` (Rare) or better add theirs; under `end` it ends and
       heat falls back to `after`. Time between presses past `grace` seconds cools `idle` a second, so
       rolling steadily keeps it alive. Cooling is per roll, not per second, so Turbo can't hold it forever. */
-  fever: { steps: HEAT.result, start: HEAT.levels[2] + HEAT.hyst, end: 0.35, cool: 0.08, burn: 0.10, hot: 3, after: 0.2, grace: 6, idle: 0.01, mult: 2 },
+  fever: { steps: HEAT.result, start: HEAT.levels[2] + HEAT.hyst, end: 0.35, cool: 0.09, burn: 0.12, hot: 3, after: 0.2, grace: 6, idle: 0.01, mult: 2 },
   /** Flotsam: a roll drops a crate with chance `chance`, up to `max` waiting. Its 3-reel slot lands on
       Salvage, Nodules, a Hold or a tonic (by `weights`); 1, 2 or 3 of a kind pay index 0, 1 or 2. Salvage
       grows by `perDepth` a reel past the first; a Hold past the cap pays Salvage instead. */
@@ -93,4 +96,32 @@ export const PACING = {
   tonics: { brine: { rolls: 20, luck: 1 }, tide: { rolls: 50 }, magnet: { rolls: 30, salvage: 2 } },
   /** Near miss: the best licensed badge of this rarity or rarer (2 = Rare) one digit away. */
   near: { tier: 2 },
+
+  /** Badge mastery: lifetime Descent hits of a badge at which its stars unlock, and the XP each star level
+      multiplies that badge's paid EP by. */
+  mastery: { at: [10, 50, 250, 1000], mult: [1.5, 2, 3, 5] },
+  /** Set perks: each completed set (lifetime Descent finds) grants one, forever. `kind` says what it changes
+      and `v` by how much; perks.ts sums them. */
+  setPerks: {
+    'The Casino': { kind: 'casino', v: 0.25, text: 'Casino badges pay +25% XP' },
+    'Lucky Sevens': { kind: 'luck', v: 0.1, text: 'Luck +0.1' },
+    'Deep Space': { kind: 'mult', v: 0.1, text: '+10% MULT' },
+    'Sacred Geometry': { kind: 'holdCap', v: 1, text: 'Store 1 more Hold charge' },
+    'Meme Culture': { kind: 'bonus', v: 1, text: 'Bonus soundings come 1 roll sooner' },
+    'Calculator Words': { kind: 'crateNod', v: 1, text: '+1 Nodule from every crate' },
+    'The Void': { kind: 'pityHard', v: 5, text: 'Pity guarantees an Epic 5 rolls sooner' },
+    'Flatliners': { kind: 'feverBurn', v: 0.25, text: 'Fever burns 25% slower' },
+    'Exact Numbers': { kind: 'crate', v: 0.5, text: 'Crates drift down 50% more often' },
+    'Periodic Table': { kind: 'findNod', v: 1, text: '+1 Nodule on every first find' },
+    'Digit Counts': { kind: 'licence', v: 0.1, text: 'Licences cost 10% less' },
+    'Mathematical Constants': { kind: 'mult', v: 0.1, text: '+10% MULT' },
+    'Basic Physics': { kind: 'salvage', v: 0.1, text: '+10% Salvage' },
+    'Counting': { kind: 'pitySoft', v: 1, text: 'Pity Luck builds twice as fast' },
+    'Emergency Services': { kind: 'reelMull', v: 1, text: 'Each new reel grants a Mulligan, and you store 1 more' },
+    'On the Clock': { kind: 'tonic', v: 0.25, text: 'Tonics last 25% longer' },
+  } as Record<string, { kind: PerkKind; v: number; text: string }>,
+  /** Contracts: `slots` at once; a finished one is replaced `delay` rolls later; a reroll costs `reroll`
+      Salvage. Find contracts aim at about `rolls` rolls of work. Rewards: Nodules (`nodules` min to max),
+      a Hold charge, or a tonic for `tonic` × its usual length. */
+  contracts: { slots: 3, delay: 5, reroll: 5, rolls: 70, maxFind: 12, nodules: [2, 4], tonic: 1, xpRolls: 60, feverRolls: 20, salvageRolls: 70, feverAfter: 100 },
 };

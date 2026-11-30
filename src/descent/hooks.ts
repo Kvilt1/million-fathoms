@@ -7,23 +7,26 @@ import { luckOf } from './economy';
 import { holdCap, lockLen } from './holds';
 import { scoreAt } from './score';
 import { TONIC_IDS, type DSave, type TonicId } from './state';
+import { perk } from './perks';
 
 const P = PACING;
 type Rng = () => number;
 
 /* ---------- Bonus soundings ---------- */
 /** Every how many rolls a bonus sounding comes, after the Lure. */
-export const bonusEvery = (s: DSave) => P.bonus.every - P.shop.lure.per * s.run.shop.lure;
+export const bonusEvery = (s: DSave) => Math.max(2, P.bonus.every - P.shop.lure.per * s.run.shop.lure - perk(s.meta, 'bonus'));
 /** The next press is a bonus sounding. */
 export const isBonus = (s: DSave) => s.run.bonusIn <= 0;
 
 /* ---------- Pity ---------- */
 /** Which roll since the last Epic+ the next press is (1 = straight after one). */
 export const pityNext = (s: DSave) => s.run.pity + 1;
-/** Luck pity adds to the next press: +step a roll from roll `soft` on. */
-export const pityLuck = (s: DSave) => Math.max(0, pityNext(s) - P.pity.soft + 1) * P.pity.step;
+/** The roll that's guaranteed Epic+ (The Void brings it sooner). */
+export const pityHard = (s: DSave) => P.pity.hard - perk(s.meta, 'pityHard');
+/** Luck pity adds to the next press: +step a roll from roll `soft` on (Counting doubles the step). */
+export const pityLuck = (s: DSave) => Math.max(0, pityNext(s) - P.pity.soft + 1) * P.pity.step * (1 + perk(s.meta, 'pitySoft'));
 /** The next press is guaranteed Epic or better. */
-export const pityForced = (s: DSave) => pityNext(s) >= P.pity.hard;
+export const pityForced = (s: DSave) => pityNext(s) >= pityHard(s);
 
 /* ---------- Luck right now ---------- */
 /** Luck for the next press: Sonar and picks, Lucky Brine and pity, doubled on a bonus sounding. */
@@ -44,16 +47,16 @@ export function afterRoll(s: DSave, tier: number, o: { dt: number; rng: Rng }): 
   const bonus = isBonus(s);
   run.bonusIn = bonus ? bonusEvery(s) - 1 : run.bonusIn - 1;
   const pityHit = tier >= P.pity.tier && run.pity > 0;
-  run.pity = tier >= P.pity.tier ? 0 : Math.min(P.pity.hard - 1, run.pity + 1);
+  run.pity = tier >= P.pity.tier ? 0 : Math.min(pityHard(s) - 1, run.pity + 1);
   const ended: TonicId[] = [];
   for (const id of TONIC_IDS) if (run.tonics[id] > 0 && --run.tonics[id] === 0) ended.push(id);
   // Fever: cool a roll's worth (and for any idle time), then add this roll's heat
   let fever: HookEvents['fever'] = null;
   const step = run.fever && tier < F.hot ? 0 : F.steps[tier];
-  run.heat = Math.min(1, Math.max(0, run.heat - (run.fever ? F.burn : F.cool) - F.idle * Math.max(0, o.dt - F.grace) + step));
+  run.heat = Math.min(1, Math.max(0, run.heat - (run.fever ? F.burn * (1 - perk(s.meta, 'feverBurn')) : F.cool) - F.idle * Math.max(0, o.dt - F.grace) + step));
   if (!run.fever && run.heat >= F.start) { run.fever = true; fever = 'start'; }
   else if (run.fever && run.heat < F.end) { run.fever = false; run.heat = F.after; fever = 'end'; }
-  const crate = o.rng() < P.flotsam.chance && run.crates < P.flotsam.max;
+  const crate = o.rng() < P.flotsam.chance * (1 + perk(s.meta, 'crate')) && run.crates < P.flotsam.max;
   if (crate) run.crates++;
   return { bonus, pityHit, fever, crate, ended };
 }
@@ -86,10 +89,18 @@ export function openCrate(s: DSave, rng: Rng): Crate | null {
   else if (kind === 'hold') { amount = Math.min(F.holds[i], holdCap(s) - s.run.holds); s.run.holds += amount; text = `+${amount} Hold charge${amount === 1 ? '' : 's'}`; }
   else {
     tonic = TONIC_IDS[Math.floor(rng() * TONIC_IDS.length)];
-    amount = Math.round(P.tonics[tonic].rolls * F.tonicLen[i]); s.run.tonics[tonic] += amount;
+    amount = giveTonic(s, tonic, F.tonicLen[i]);
     text = `${TONIC_NAME[tonic]}: ${TONIC_WHAT[tonic]} for ${amount} rolls`;
   }
+  const extra = perk(s.meta, 'crateNod');
+  if (extra) { s.meta.nodules += extra; text += ` · +${extra} Nodule${extra === 1 ? '' : 's'}`; }
   return { reels, kind, k, amount, tonic, text };
+}
+/** Add a tonic for `len` × its usual rolls (On the Clock makes it longer). Returns the rolls added. */
+export function giveTonic(s: DSave, id: TonicId, len = 1) {
+  const n = Math.round(P.tonics[id].rolls * len * (1 + perk(s.meta, 'tonic')));
+  s.run.tonics[id] += n;
+  return n;
 }
 
 /* ---------- Near miss ---------- */

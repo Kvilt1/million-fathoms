@@ -21,6 +21,7 @@ export function Hooks() {
       <span className={'chip' + (h.fever ? ' fever' : '')} id="hHeat">{h.fever ? <>FEVER ×{F.mult} <b>{meter(h.heat - F.end, F.start - F.end)}</b></> : <>heat <b>{meter(h.heat, F.start)}</b></>}</span>
       {h.crates > 0 && <button className="chip crate" id="hCrate" onClick={() => crate()}>crate{h.crates > 1 ? ` x${h.crates}` : ''} [c]</button>}
       {h.tonics.map(t => <span key={t.id} className="chip tonic" data-tonic={t.id}>{t.name} <b>{t.left}</b></span>)}
+      {h.job && <button className="chip job" id="hJob" onClick={() => openDrawer('contracts')} title="Your contract closest to done">job <b>{fmt(Math.floor(h.job.have))}/{fmt(h.job.need)}</b> {h.job.short}</button>}
     </div>
   );
 }

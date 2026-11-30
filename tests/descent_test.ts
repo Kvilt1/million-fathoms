@@ -9,7 +9,7 @@ import { BADGES, context, earnedBadges, ROLLS } from '../src/game/rules.js';
 import { scoreRoll, TIERS } from '../src/game/score';
 import CLASSIC from '../src/game/data.json';
 import DATA from '../src/descent/data.json';
-import { sizeAt, scoreAt, FLOORS, rollsBelowAt, reelsAt, BADGES_AT, STATS, rollAt, sampleTotal, trend, POSSIBLE, opensAt } from '../src/descent/score';
+import { sizeAt, scoreAt, FLOORS, rollsBelowAt, reelsAt, BADGES_AT, STATS, rollAt, sampleTotal, trend, POSSIBLE, opensAt, badgeAt } from '../src/descent/score';
 import { DREVEAL, REVEAL, badgeMs, descentBadgeMs } from '../src/game/timing';
 import { TABLE, LEVELS, gain, depthOf, bar, maxed, leadU } from '../src/descent/levels';
 import { PACING } from '../src/descent/pacing';
@@ -23,6 +23,9 @@ import { fireAll, MODULES, MOD_IDS, type ModCtx, type ModId } from '../src/desce
 import { drawPick, takePick, rerollPick, slotsOf, slotCost, buySlot, buyModule, fillOffers, toggleSlot, addModule, salvageBundle } from '../src/descent/picks';
 import { descentRollMs, dHold } from '../src/game/timing';
 import { isBonus, bonusEvery, luckNow, pityLuck, pityForced, afterRoll, openCrate, neighbours, nearMiss, hookSalvage } from '../src/descent/hooks';
+import { perk, setsDone, stars, masteryMult, nextStar, archive, CASINO } from '../src/descent/perks';
+import { newContract, fillContracts, progressContracts, rerollContract, contractText } from '../src/descent/contracts';
+import { SETS } from '../src/game/sets';
 import { holdCap, mullCap, lockLen, lockPos, reelOf, canLock, toggleLock, pattern, spendHold, drawHeld, grantCharges } from '../src/descent/holds';
 
 const fails: string[] = [];
@@ -84,7 +87,7 @@ ok(FLOORS[5].join() === TIERS.map(t => t.floor).join(), `depth 6 tier floors equ
 ok(TABLE.length === 30 && LEVELS === 30, '30 levels, 5 per depth');
 ok(TABLE.every((r, i) => i === 0 || r.req > TABLE[i - 1].req), `requirements rise level by level (${TABLE[0].req.toLocaleString('en-US')} to ${TABLE[29].req.toLocaleString('en-US')})`);
 ok(TABLE.every((r, i) => r.start === (i ? TABLE[i - 1].end : 0) && r.end === r.start + r.req), 'levels are back to back in lifetime XP');
-ok(TABLE.every((r, i) => !i || Math.abs(r.req / TABLE[i - 1].req - PACING.levelGrowth) < .08), `each level needs about ×${PACING.levelGrowth} the last`);
+ok(TABLE.every((r, i) => Math.abs(r.req / (PACING.levelBase * PACING.levelGrowth ** i) - 1) < .05), `each level needs about ×${PACING.levelGrowth} the last (within rounding to ${PACING.sigFigs} figures)`);
 ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5), 'levels 1 to 5 are depth 1, 6 to 10 depth 2, and so on');
 {
   // walk from nothing to the cap one level at a time: reels are added only on the 5th level-up of a depth
@@ -196,7 +199,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(one('penny', pc)!.v === pc.paid.filter(b => b.tier === 0).length && pc.paid.filter(b => b.tier === 0).length === 2, 'Penny Pincher: +1 per licensed Common badge that pays (Odd, Heterogeneous)');
   ok(one('ballast', lo)!.v === 1.5 && one('ballast', hi) === null, `Ballast: ×1.5 on Trash and Common rolls only (${lowN} at depth 3)`);
   // in a settled roll: MULT = (1 + adds) × muls, and base modules add to the paid EP
-  const s = freshSave(); s.run.shop.ballast = 2; s.run.modules = ['prime', 'echo', 'hotHand']; s.run.streak = 1;
+  const s = freshSave(); s.run.shop.ballast = 2; s.run.modules = ['prime', 'echo', 'hotHand']; s.run.streak = 1; s.run.cwait = [99, 99, 99];
   const r = scoreAt(7, 1), b = settleRoll(s, r, { dt: 0, rng: seeded(1) });
   const hot = r.tier >= 2 ? .5 * 2 : 0;
   ok(b.paidEp === 1200 && b.base === 2200 && near(b.mult, (1 + .2 + hot) * 3) && b.xp === Math.round(2200 * b.mult) && b.fires.map(f => f.id).join() === (hot ? 'prime,echo,hotHand' : 'prime,echo'), `a roll of 7 with Prime Directive, Echo Chamber and Hot Hand: ${b.base} EP × ${b.mult.toFixed(2)} = ${b.xp} XP`);
@@ -341,6 +344,71 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   const nm = nearMiss(12321 + 1, 5, () => true, new Set(scoreAt(12322, 5).paid.map(b => b.name)));
   ok(!!nm && nm.pat.split('_').length === 2 && neighbours(12322, 5).some(x => x.n === nm.n) && scoreAt(nm.n, 5).paid.some(b => b.name === nm.name && b.ep === nm.ep && b.tier >= 2), `near miss on 12,322: ${nm?.name} (+${nm?.ep}) at ${nm?.pat}`);
   ok(nearMiss(12322, 5, () => false, new Set()) === null, 'unlicensed badges are never near misses');
+}
+/* ---------- Set perks, mastery and the Archive ---------- */
+{
+  const P = PACING, all = (name: string) => Object.fromEntries(SETS.find(x => x.name === name)!.members.map(m => [m, 1]));
+  ok(SETS.every(x => P.setPerks[x.name]) && Object.keys(P.setPerks).length === 16, 'all 16 sets have a perk');
+  const s = freshSave();
+  ok(!setsDone(s.meta).length && perk(s.meta, 'luck') === 0, 'no sets, no perks');
+  s.meta.badges = { ...all('Lucky Sevens') };
+  ok(setsDone(s.meta).join() === 'Lucky Sevens' && Math.abs(luckOf(s) - 1.1) < 1e-9, 'Lucky Sevens: Luck +0.1');
+  s.meta.badges = { ...s.meta.badges, ...all('Deep Space'), ...all('Mathematical Constants') };
+  ok(Math.abs(perk(s.meta, 'mult') - .2) < 1e-9 && termsFor(s).some(t => t.src === 'Set perks' && Math.abs(t.v - .2) < 1e-9), 'Deep Space and Mathematical Constants: +20% MULT');
+  const h = freshSave(); h.meta.badges = all('Sacred Geometry'); ok(holdCap(h) === 2, 'Sacred Geometry: store 1 more Hold');
+  const m = freshSave(); m.meta.badges = all('Meme Culture'); ok(bonusEvery(m) === 9, 'Meme Culture: bonus soundings 1 roll sooner');
+  const v = freshSave(); v.meta.badges = all('The Void'); v.run.pity = 29; ok(pityForced(v), 'The Void: pity guarantees an Epic at roll 30');
+  const c = freshSave(); c.meta.badges = all('Counting'); c.run.pity = 19; ok(Math.abs(pityLuck(c) - .4) < 1e-9, 'Counting: pity Luck builds twice as fast');
+  const l = freshSave(); const base = licenceCost(l, 'Pair'); l.meta.badges = all('Digit Counts'); ok(licenceCost(l, 'Pair') === Math.ceil(base * .9 - 1e-9) || licenceCost(l, 'Pair') < base, 'Digit Counts: licences cost 10% less');
+  const e = freshSave(); e.meta.badges = all('Emergency Services'); ok(mullCap(e) === 4, 'Emergency Services: store 1 more Mulligan');
+  grantCharges(e, 1, 1); ok(e.run.mulls === 2, 'Emergency Services: a new reel grants an extra Mulligan');
+  const o = freshSave(); o.meta.badges = all('On the Clock'); o.run.crates = 1;
+  const w = P.flotsam.weights, tot = w.salvage + w.nodules + w.hold + w.tonic, tn = (tot - .5) / tot;
+  openCrate(o, (() => { const xs = [tn, tn, tn, 0]; let i = 0; return () => xs[i++ % 4]; })());
+  ok(o.run.tonics.brine === Math.round(P.tonics.brine.rolls * 2 * 1.25), 'On the Clock: tonics last 25% longer');
+  const pt = freshSave(); pt.meta.badges = all('Periodic Table');
+  const pb = settleRoll(pt, scoreAt(42, 2), { dt: 0, rng: seeded(1) });
+  ok(pb.nodules === pb.fresh.size * 2, 'Periodic Table: 2 Nodules for every first find');
+  // mastery
+  ok(stars(9) === 0 && stars(10) === 1 && stars(50) === 2 && stars(250) === 3 && stars(1000) === 4 && masteryMult(9) === 1 && masteryMult(10) === 1.5 && masteryMult(1000) === 5 && nextStar(12) === 50 && nextStar(1000) === null, 'mastery: stars at 10, 50, 250 and 1,000 hits pay ×1.5, ×2, ×3, ×5');
+  const ms = freshSave(), r7 = scoreAt(7, 1), b0 = settleRoll(structuredClone(ms), r7, { dt: 0, rng: seeded(1) });
+  ms.meta.badges = { Odd: 49, Seven: 9 };
+  const b1 = settleRoll(ms, r7, { dt: 0, rng: seeded(1) }), ep = (nm: string) => r7.paid.find(x => x.name === nm)!.ep;
+  ok(b1.paidEp === Math.round(ep('Odd') * 2 + ep('Seven') * 1.5) && b1.boost === b1.paidEp - b0.paidEp && b1.r.total === b0.r.total, `mastery: Odd's 50th hit pays ×2 and Seven's 10th ×1.5 (paid EP ${b0.paidEp} → ${b1.paidEp}), while EP stays ${r7.total}`);
+  const cs = freshSave(); cs.meta.badges = all('The Casino'); cs.run.licences = BADGES_AT[2].map(x => x.name);
+  let pn = 100; while (!scoreAt(pn, 3).paid.some(x => CASINO.has(x.name))) pn++;
+  const rc = scoreAt(pn, 3), bc = settleRoll(cs, rc, { dt: 0, rng: seeded(1) });
+  const exp = rc.paid.reduce((a, x) => a + x.ep * masteryMult(cs.meta.badges[x.name]) * (CASINO.has(x.name) ? 1.25 : 1), 0);
+  ok(bc.paidEp === Math.round(exp), `The Casino: Casino badges pay +25% XP (${pn} at depth 3)`);
+  const ar = freshSave(); ar.meta.badges = { Even: 3, Odd: 1, Pair: 9 }; ok(archive(ar.meta) === 3, 'the Archive is 1% per distinct badge found');
+}
+/* ---------- Contracts ---------- */
+{
+  const C = PACING.contracts, s = freshSave(), rng = seeded(21);
+  fillContracts(s, rng, 5000);
+  ok(s.run.contracts.length === 3 && !s.run.cwait.length && new Set(s.run.contracts.map(c => c.id)).size === 3, 'a dive fills three contract slots');
+  ok(s.run.contracts.every(c => c.need > 0 && c.have === 0 && contractText(c).length > 5), `contracts read: ${s.run.contracts.map(contractText).join('; ')}`);
+  let finds = 0, kinds = new Set<string>();
+  for (let i = 0; i < 300; i++) { const t = freshSave(); t.run.depth = 3; const c = newContract(t, seeded(i), 8000); kinds.add(c.kind); if (c.kind === 'find') { finds++; const b = badgeAt(c.name!, 3); if (!(b.count > 0 && c.need >= 1 && c.need <= C.maxFind)) finds = -999; } }
+  ok(finds > 0 && ['find', 'tier', 'xp', 'salvage', 'fresh'].every(k => kinds.has(k)), `contract kinds at depth 3: ${[...kinds].join(', ')}`);
+  // progress and pay: a find contract for Even
+  const p = freshSave(); p.run.contracts = [{ id: 1, kind: 'find', name: 'Even', need: 2, have: 0, reward: { t: 'nodules', v: 3 } }, { id: 2, kind: 'tier', tier: 4, need: 2, within: 3, have: 0, recent: [], reward: { t: 'hold' } }, { id: 3, kind: 'xp', need: 1000, have: 0, reward: { t: 'tonic', id: 'magnet' } }];
+  const f = (o: Partial<{ tier: number; earned: string[]; xp: number; roll: number }>) => progressContracts(p, { tier: 1, earned: [], fresh: 0, xp: 0, salvage: 0, fever: false, roll: 1, ...o });
+  ok(!f({ earned: ['Even'], roll: 1 }).length && p.run.contracts[0].have === 1, 'a find contract counts hits');
+  ok(!f({ tier: 4, roll: 2 }).length && !f({ tier: 1, roll: 3 }).length && !f({ tier: 1, roll: 4 }).length && !f({ tier: 4, roll: 5 }).length, 'tier contracts need their rolls inside the window');
+  const d1 = f({ tier: 4, earned: ['Even'], xp: 1200, roll: 6 });
+  ok(d1.map(c => c.id).join() === '1,2,3' && p.meta.nodules === 3 && p.run.holds === 1 && p.run.tonics.magnet === 30 && !p.run.contracts.length && p.run.cwait.join() === '5,5,5', 'finished contracts pay Nodules, a Hold and a tonic, and new ones wait 5 rolls');
+  for (let i = 0; i < 5; i++) f({ roll: 7 + i });
+  fillContracts(p, rng, 5000); ok(p.run.contracts.length === 3, 'replacements arrive after the wait');
+  const rr = freshSave(); fillContracts(rr, rng, 5000); const before = rr.run.contracts[1].id;
+  ok(!rerollContract(rr, before, rng, 5000), 'a reroll needs Salvage');
+  rr.run.salvage = 7; ok(rerollContract(rr, before, rng, 5000) && rr.run.salvage === 2 && rr.run.contracts[1].id !== before && rr.run.contracts.length === 3, 'a reroll costs 5 Salvage and replaces the contract in place');
+  // settle fills and progresses them
+  const st2 = freshSave(); settleRoll(st2, scoreAt(4, 1), { dt: 1, rng: seeded(2) });
+  ok(st2.run.contracts.length === 3, 'the first roll brings three contracts');
+  const bad = JSON.parse(serializeDescent(st2)); bad.run.contracts.push({ kind: 'nope' }, { id: 9, kind: 'find', name: 'No Such Badge', need: 1, have: 0, reward: { t: 'hold' } }); bad.run.cwait = [-1, 'x', 4, 4, 4];
+  const fx = parseDescent(JSON.stringify(bad));
+  ok(fx.run.contracts.length === 3 && fx.run.cwait.length === 0, 'save repair drops broken contracts and extra waits');
 }
 /* ---------- Roll timing for the bot ---------- */
 {

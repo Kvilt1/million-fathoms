@@ -383,6 +383,26 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   const nr = await dp.evaluate(() => document.getElementById('near')?.textContent);
   expect(/^1 digit from .+ \(\+[\d,]+\): (\d_|_\d)$/.test(nr || ''), `near miss: "${nr}"`);
   await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
+  // contracts: K shows three; a reroll swaps one for 5 Salvage; the HUD names the closest
+  await dp.evaluate(() => MF.descent.give({ salvage: 20 }));
+  const hj = await dp.evaluate(() => document.getElementById('hJob')?.textContent);
+  await dp.keyboard.press('k'); await dp.waitForTimeout(250);
+  const jb0 = await dp.evaluate(() => ({ n: document.querySelectorAll('#jobs .job:not(.empty)').length, first: document.querySelector('#jobs .job .nm')?.textContent, id: MF.descent.state.run.contracts[0]?.id, salv: MF.descent.state.run.salvage }));
+  await dp.click('[data-reroll]'); await dp.waitForTimeout(120);
+  const jb1 = await dp.evaluate(() => ({ id: MF.descent.state.run.contracts[0]?.id, salv: MF.descent.state.run.salvage, n: MF.descent.state.run.contracts.length }));
+  await dp.screenshot({ path: `${OUT}/d4h-contracts.png` });
+  expect(/^job \d[\d,]*\/[\d,]+ .+$/.test(hj || '') && jb0.n + await dp.evaluate(() => document.querySelectorAll('#jobs .job.empty').length) === 3 && jb1.id !== jb0.id && Math.abs(jb1.salv - (jb0.salv - 5)) < 1e-9, `contracts: "${hj}"; K lists them ("${jb0.first}"), and a reroll swaps one for 5 Salvage`);
+  await dp.keyboard.press('Escape');
+  // sets show their perks and the Archive; codex cards show mastery stars
+  await dp.keyboard.press('s'); await dp.waitForTimeout(200);
+  const st = await dp.evaluate(() => ({ perks: document.querySelectorAll('.set .perk').length, archive: document.getElementById('archive')?.textContent, first: document.querySelector('.set .perk')?.textContent }));
+  expect(st.perks === 16 && /^\d+%$/.test(st.archive) && /^\[[ x]\] .+/.test(st.first), `Sets: 16 perks ("${st.first}"), Archive ${st.archive}`);
+  await dp.keyboard.press('Escape');
+  await dp.evaluate(() => { MF.descent.state.meta.badges.Even = 60; });
+  await dp.keyboard.press('b'); await dp.waitForTimeout(250);
+  const ms = await dp.evaluate(() => [...document.querySelectorAll('.card')].find(c => c.querySelector('.nm').textContent === 'Even')?.querySelector('.mastery')?.textContent);
+  expect(/^\[\*\*\.\.\] ×2 190 to \*\*\*$/.test(ms || ''), `codex: mastery stars on Even ("${ms}")`);
+  await dp.keyboard.press('Escape');
   await dp.evaluate(() => MF.descent.jump(6)); await dp.waitForTimeout(100);
   // progress survives a reload, in Descent mode
   await dp.waitForTimeout(400); await dp.reload(); await dp.waitForTimeout(700);

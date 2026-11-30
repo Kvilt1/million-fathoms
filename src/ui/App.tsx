@@ -19,7 +19,7 @@ import { PickModal } from './descent/Pick';
 const SPEEDS: [Speed, string][] = [['show', 'Normal'], ['fast', 'Fast']];
 const DSPEEDS: [DSpeed, string, string][] = [['show', 'Normal', ''], ['fast', 'Fast', 'w5'], ['turbo', 'Turbo', 'w10']];
 const MODES: [Mode, string][] = [['classic', 'Classic'], ['descent', 'Descent']];
-const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', how: 'How', settings: 'Settings', levels: 'Levels' };
+const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', contracts: 'Jobs', how: 'How', settings: 'Settings', levels: 'Levels' };
 
 export function App() {
   const { V, S, D } = useGame();
@@ -119,6 +119,7 @@ export function App() {
               {k === 'sets' && <em id="dockSets">{setsComplete(desc ? D.meta.badges : S.badges)}/16</em>}
               {k === 'winch' && <em id="dockSalv">{fmtS(V.dh.salvage)}</em>}
               {k === 'rig' && <em id="dockRig">{V.dh.modules.length}/{V.dh.slots}</em>}
+              {k === 'contracts' && <em id="dockJobs">{D.run.contracts.length}</em>}
               {k === 'check' && <span className="lg"> a number</span>}
               {k === 'how' && <span className="lg"> it scores</span>}
             </button>

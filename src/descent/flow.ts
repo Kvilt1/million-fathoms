@@ -18,6 +18,8 @@ import { spendHold, toggleLock, lockPos, lockLen, reelOf, holdCap, mullCap } fro
 import { isBonus, bonusEvery, luckNow, pityNext, openCrate, nearMiss, CRATE_GLYPH, TONIC_NAME, type CrateKind } from './hooks';
 import { TONIC_IDS, type TonicId } from './state';
 import { CRATE } from '../game/timing';
+import { fillContracts, rerollContract, contractText, contractShort, rewardText } from './contracts';
+import { archive } from './perks';
 import { PACING } from './pacing';
 import type { Stage } from '../game/controller';
 
@@ -42,6 +44,7 @@ export interface DHud {
   /** Hold charges, Mulligans, their caps, and reels locked for the next press */ holds: number; holdCap: number; mulls: number; mullCap: number; locked: number;
   /** rolls to the next bonus sounding (0: the next press is one), and the pity count toward a guaranteed Epic+ */ bonusIn: number; pity: number; pityMax: number;
   /** Fever heat and state, crates waiting, and active tonics with rolls left */ heat: number; fever: boolean; crates: number; tonics: { id: TonicId; name: string; left: number }[];
+  /** the contract closest to done, and the Archive % */ job: { short: string; have: number; need: number } | null; archive: number;
 }
 /** The flotsam crate's slot while it's open. */
 export interface CrateView { glyphs: string[]; stopped: number; text: string; kind: CrateKind; k: number; key: number }
@@ -53,6 +56,8 @@ export function syncHud() {
     holds: D.run.holds, holdCap: holdCap(D), mulls: D.run.mulls, mullCap: mullCap(D), locked: D.run.lock.length,
     bonusIn: D.run.bonusIn, pity: Math.max(0, pityNext(D) - 1), pityMax: PACING.pity.hard, heat: D.run.heat, fever: D.run.fever, crates: D.run.crates,
     tonics: TONIC_IDS.filter(id => D.run.tonics[id] > 0).map(id => ({ id, name: TONIC_NAME[id], left: D.run.tonics[id] })),
+    job: (() => { const c = D.run.contracts.slice().sort((a, b) => b.have / b.need - a.have / a.need)[0]; return c ? { short: contractShort(c), have: c.have, need: c.need } : null; })(),
+    archive: archive(D.meta),
   };
   st.V.dh.luck = luckNow(D);
   document.documentElement.classList.toggle('fever', st.V.mode === 'descent' && D.run.fever);
@@ -249,6 +254,7 @@ function notify(b: Breakdown) {
   if (h.fever === 'end') st.toast('Fever cooled');
   if (h.crate) { st.toast('Flotsam! A crate drifted down: press C to open it'); st.V.drop = (st.V.drop || 0) + 1; Sound.blip(2); }
   h.ended.forEach(id => st.toast(`${TONIC_NAME[id]} wore off`));
+  b.contracts.forEach(c => { st.toast(`Contract done: ${contractText(c)}. ${rewardText(c.reward)}`); Sound.fanfareSet(); });
   for (const e of b.events) {
     if (e.type === 'digit') st.toast(`Reel ${e.depth} added: ${TIERS[e.depth - 1].zone}. +${opensAt(e.depth)} badges opened`);
     if (e.type === 'max') st.toast(`Level ${LEVELS}. Resurface is coming: trade this dive for Pressure and dive again faster`);
@@ -306,6 +312,7 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
 export function rest() {
   const { V, Reel, Scene } = st;
   V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; V.near = null; Reel.highlight(0, null);
+  fillContracts(D, LIVE.rng, typicalXp(D));
   Reel.setCount(reelsAt(D.run.depth)); V.reelDepth = D.run.depth; st.refreshStats(); showLvl(D.run, true); syncHud();
   applyHeld();
   const last = D.meta.last;
@@ -448,6 +455,8 @@ function rigDone(ok: boolean, fail: string) {
 export const rigBuy = (id: ModId) => !st.G.busy && rigDone(buyModule(D, id, LIVE.rng), 'Not enough Nodules');
 export const rigReroll = () => !st.G.busy && rigDone(rerollOffers(D, LIVE.rng), `A reroll costs ${PACING.rig.reroll} Nodule`);
 export const rigSlot = () => !st.G.busy && rigDone(buySlot(D), 'Not enough Nodules');
+/** Swap a contract for a new one, for Salvage. */
+export const rerollC = (id: number) => !st.G.busy && rigDone(rerollContract(D, id, LIVE.rng, typicalXp(D)), `A contract reroll costs ${PACING.contracts.reroll} Salvage`);
 export const rigToggle = (id: ModId) => !st.G.busy && rigDone(toggleSlot(D, id), 'Every slot is full. Unslot a module first');
 
 /** Pick a Descent speed; one the Winch hasn't unlocked yet is refused. */

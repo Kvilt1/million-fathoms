@@ -249,6 +249,23 @@ html.fever .xpline b.m { color: var(--red); }
 .cmodal .cprize { margin: 0; font-size: 22px; color: var(--amber-hi); text-align: center; }
 .cmodal .cfoot { display: grid; gap: 6px; justify-items: center; }
 .cmodal .hint { color: var(--faint); font-size: 15px; }
+/* Contracts, set perks and mastery */
+.hooks .job b { color: var(--amber-hi); }
+.jobs { display: grid; gap: 8px; margin: 6px 0 10px; }
+.job { display: grid; gap: 3px; padding: 6px 10px; background: var(--well); border-left: 2px solid var(--amber); }
+.job .nm { font-size: 21px; color: var(--amber-hi); }
+.job .pr { color: var(--dim); white-space: nowrap; overflow: hidden; }
+.job .pr .jbar { color: var(--amber); }
+.job .ft { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.job .rw { color: var(--t2); }
+.job .btn { font-size: 16px; padding: 2px 8px 0; }
+.job.empty { color: var(--faint); border-left-style: dashed; border-left-color: var(--line); }
+.set .perk { margin: 2px 0 0; color: var(--faint); }
+.set .perk.on { color: var(--t2); }
+.card .mastery { grid-column: 1 / -1; font-size: 15px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .mastery b { color: var(--amber-hi); }
+.card .mastery i { font-style: normal; color: var(--faint); }
+.card .mastery.m4 { color: var(--t6); }
 /* The rig strip: slotted modules, the firing one in inverse video with what it added */
 .rigstrip { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 8px; cursor: pointer; }
 .rigstrip .k { color: var(--faint); }
@@ -606,7 +623,7 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 20px; border: 0; bord
   .app[data-mode=descent] { grid-template-rows: auto max-content minmax(200px, 1fr) auto; overflow-y: auto; overscroll-behavior: contain; }
   .app[data-mode=descent] .console { min-height: max-content; }
   .app[data-mode=descent] .console > * { flex-shrink: 0; }
-  .app[data-mode=descent] .dock { position: sticky; bottom: 0; z-index: 3; }
+  .app[data-mode=descent] .dock { position: sticky; bottom: 0; z-index: 3; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; gap: 0 8px; }
   .app[data-mode=descent] .readout .near { font-size: 15px; }
   #hLuck, .rigstrip .k { display: none; }
   .drop { left: auto; right: 10px; top: 30vh; font-size: 15px; }

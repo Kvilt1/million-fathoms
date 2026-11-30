@@ -31,12 +31,12 @@ export { D };
 export const DEV = import.meta.env.DEV || /(^|[#&])dev(&|$)/.test(location.hash);
 
 /* ---------- View state for React ---------- */
-export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'winch' | 'rig' | 'how' | 'settings' | 'levels';
+export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'winch' | 'rig' | 'contracts' | 'how' | 'settings' | 'levels';
 export type { Mode };
 /** The key that opens each drawer tab, shown on the dock's key caps. */
-export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', winch: 'W', rig: 'R', how: 'H', settings: 'O', levels: 'V' };
+export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', winch: 'W', rig: 'R', contracts: 'K', how: 'H', settings: 'O', levels: 'V' };
 /** Drawer tabs per mode. Check is Classic's; Descent adds the dev Level table. */
-export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'rig', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
+export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'rig', 'contracts', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
 export type MetaView = { text: string } | { zone: string; fm: number; pct: number; depth?: number };
 /** A haul row. `unknown` (Descent) is a badge that triggered but isn't licensed, so it paid no XP. */
 export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string; unknown?: boolean }
@@ -62,7 +62,7 @@ export interface View {
 }
 export const V: View = {
   mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
-  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0, bonusIn: 9, pity: 0, pityMax: 35, heat: 0, fever: false, crates: 0, tonics: [] }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null, near: null, crate: null, drop: 0,
+  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0, job: null, archive: 0, bonusIn: 9, pity: 0, pityMax: 35, heat: 0, fever: false, crates: 0, tonics: [] }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null, near: null, crate: null, drop: 0,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',
@@ -404,7 +404,7 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
       scoreAt, setMode, jump: Flow.jump, give: Flow.give, licence: Flow.licence, buy: Flow.buy, levels: TABLE,
       choose: Flow.choose, openPick: Flow.openPick, rigBuy: Flow.rigBuy, rigSlot: Flow.rigSlot, rigToggle: Flow.rigToggle,
       lock: Flow.lockReel, mulligan: Flow.mulligan, keep: Flow.keep, get mull() { return V.mull; },
-      crate: Flow.crate, get near() { return V.near; },
+      crate: Flow.crate, get near() { return V.near; }, rerollContract: Flow.rerollC,
       get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; }, get last() { return Flow.last; },
     },
   } });

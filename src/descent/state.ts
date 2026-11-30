@@ -18,6 +18,16 @@ export interface DLog { n: number; d: number; t: number; k: number; f: number; x
 export type Card = { t: 'module'; id: ModId } | { t: 'licence'; name: string } | { t: 'salvage'; v: number } | { t: 'stat'; stat: StatId; v: number };
 export const STAT_IDS = ['salvage', 'luck', 'mult'] as const;
 export type StatId = typeof STAT_IDS[number];
+/** What a contract pays. */
+export type Reward = { t: 'nodules'; v: number } | { t: 'hold' } | { t: 'tonic'; id: TonicId };
+/** A contract. find: hits of a badge; tier: `need` rolls of `tier`+ within `within` rolls; xp / fever: XP
+    earned (in Fever); fresh: badges never found before; salvage: Salvage earned. `recent` holds the roll
+    numbers that counted toward a tier contract. */
+export interface Contract {
+  id: number; kind: 'find' | 'tier' | 'xp' | 'fever' | 'fresh' | 'salvage';
+  need: number; have: number; reward: Reward;
+  name?: string; tier?: number; within?: number; recent?: number[];
+}
 /** A pick waiting to be taken: 1 of 3 cards. `reel` picks come with a new reel and offer rare modules. */
 export interface Pick { kind: 'level' | 'reel'; level: number; cards: Card[] }
 
@@ -37,6 +47,7 @@ export interface Run {
   /** normal rolls before the next bonus sounding (0: the next press is one), and rolls since an Epic+ */ bonusIn: number; pity: number;
   /** Fever heat (0 to 1) and whether Fever is on */ heat: number; fever: boolean;
   /** flotsam crates waiting, and rolls left on each tonic */ crates: number; tonics: Record<TonicId, number>;
+  /** active contracts, rolls until each empty slot gets a new one, and the last contract id */ contracts: Contract[]; cwait: number[]; cseq: number;
 }
 export interface Meta {
   /** lifetime Descent rolls, EP and rolls per tier, and the latest 300 rolls, newest first */
@@ -61,6 +72,7 @@ export const freshRun = (): Run => ({
   perks: { salvage: 0, luck: 0, mult: 0 },
   holds: 0, mulls: 0, lock: [],
   bonusIn: PACING.bonus.every - 1, pity: 0, heat: 0, fever: false, crates: 0, tonics: { brine: 0, tide: 0, magnet: 0 },
+  contracts: [], cwait: [], cseq: 0,
 });
 export const freshMeta = (): Meta => ({
   rolls: 0, life: 0, tiers: [0, 0, 0, 0, 0, 0, 0], log: [], best: {}, badges: {}, last: null,

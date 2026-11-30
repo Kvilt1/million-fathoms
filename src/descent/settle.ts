@@ -10,6 +10,9 @@ import { fireAll, type Fire } from './modules';
 import { drawPick, type Rng } from './picks';
 import { grantCharges } from './holds';
 import { afterRoll, hookSalvage, type HookEvents } from './hooks';
+import { perk, masteryMult, CASINO } from './perks';
+import { fillContracts, progressContracts } from './contracts';
+import type { Contract } from './state';
 import { SETS, setDone, completeSets, type BadgeSet } from '../game/sets';
 import { badgeAt, type DResult } from './score';
 import type { DSave } from './state';
@@ -29,6 +32,8 @@ export interface Breakdown {
   /** progress before the roll, and every level-up it caused */ before: Progress; events: LevelEvent[];
   fresh: Set<string>; best: boolean; doneSets: BadgeSet[];
   /** bonus sounding, pity, Fever, flotsam and tonics */ hooks: HookEvents;
+  /** EP that mastery stars and the Casino perk added to the licensed paid EP */ boost: number;
+  /** contracts this roll finished (already paid) */ contracts: Contract[];
 }
 export interface Env { /** seconds of play since the last press, capped */ dt: number; /** draws pick cards and flotsam */ rng: Rng }
 
@@ -37,6 +42,8 @@ export function termsFor(s: DSave): Term[] {
   const t: Term[] = [];
   if (s.run.shop.ballast) t.push({ src: 'Ballast Tanks', kind: 'add', v: P.shop.ballast.per * s.run.shop.ballast });
   if (s.run.perks.mult) t.push({ src: 'Pick bonuses', kind: 'add', v: s.run.perks.mult });
+  const sp = perk(s.meta, 'mult');
+  if (sp) t.push({ src: 'Set perks', kind: 'add', v: sp });
   if (s.meta.pressureEarned) t.push({ src: 'Pressure', kind: 'mul', v: 1 + P.pressureXp * s.meta.pressureEarned });
   if (s.run.fever) t.push({ src: 'Fever', kind: 'mul', v: P.fever.mult });
   return t;
@@ -53,6 +60,7 @@ export function typicalXp(s: DSave) {
 /** Settle roll r into save s (changed in place) and return what it paid. */
 export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   const run = s.run, meta = s.meta;
+  fillContracts(s, env.rng, typicalXp(s));
   run.rolls++; meta.rolls++; meta.life += r.total; meta.tiers[r.tier]++;
   run.play += env.dt; meta.play += env.dt;
   const fresh = new Set<string>(), setsBefore = completeSets(meta.badges);
@@ -64,28 +72,31 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
 
   for (const b of r.earned) if (!run.found.includes(b.name)) run.found.push(b.name);
   run.streak = r.tier >= 2 ? run.streak + 1 : 0;
-  const nodules = fresh.size * P.nodules.perFind; meta.nodules += nodules;
+  const nodules = fresh.size * (P.nodules.perFind + perk(meta, 'findNod')); meta.nodules += nodules;
 
   // XP: licensed paid EP, plus what base modules add, × MULT (the shop, picks and Pressure, then the modules)
   const licd = (b: { name: string }) => isLicensed(s, b.name), lic = new Set(r.paid.filter(licd).map(b => b.name));
-  const paid = r.paid.filter(b => lic.has(b.name)), paidEp = paid.reduce((a, b) => a + b.ep, 0);
+  // mastery stars (lifetime hits, this one included) and the Casino perk boost each licensed badge's EP
+  const casino = perk(meta, 'casino'), boosted = (b: { name: string; ep: number }) => b.ep * masteryMult(meta.badges[b.name] || 0) * (CASINO.has(b.name) ? 1 + casino : 1);
+  const paid = r.paid.filter(b => lic.has(b.name)), rawEp = paid.reduce((a, b) => a + b.ep, 0), paidEp = Math.round(paid.reduce((a, b) => a + boosted(b), 0));
   const fires = fireAll(run.modules, { r, earned: r.earned.filter(licd), paid, outranked: r.outranked.filter(licd), streak: run.streak, found: run.found.length });
   const statics = termsFor(s), staticMult = multOf(statics);
   const terms: Term[] = [...statics, ...fires.flatMap(f => f.kind === 'base' ? [] : [{ src: f.src, kind: f.kind, v: f.v }])];
   const base = paidEp + fires.reduce((a, f) => a + (f.kind === 'base' ? f.v : 0), 0), mult = multOf(terms), xp = Math.round(base * mult);
   const salvage = salvageBase(r.total, r.d) * salvageMult(s) * hookSalvage(s);
   run.salvage += salvage;
-  const hooks = afterRoll(s, r.tier, { dt: env.dt, rng: env.rng });
+  const fever = run.fever, hooks = afterRoll(s, r.tier, { dt: env.dt, rng: env.rng });
   const before: Progress = { level: run.level, depth: run.depth, xp: run.xp }, g = gain(before, xp);
   run.level = g.p.level; run.depth = g.p.depth; run.xp = g.p.xp;
   // every level-up queues a pick; the one that adds a reel offers rare modules
   let picks = 0;
   for (const e of g.events) if (e.type !== 'max') { run.picks.push(drawPick(s, e.type === 'digit' ? 'reel' : 'level', e.level, env.rng)); picks++; }
   // and grants a Hold charge and a Mulligan; a new reel clears any lock
-  grantCharges(s, picks);
+  grantCharges(s, picks, g.events.filter(e => e.type === 'digit').length);
   if (g.events.some(e => e.type === 'digit')) run.lock = [];
 
+  const contracts = progressContracts(s, { tier: r.tier, earned: r.earned.map(b => b.name), fresh: fresh.size, xp, salvage, fever, roll: run.rolls });
   meta.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size, x: xp });
   if (meta.log.length > 300) meta.log.length = 300;
-  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets, hooks };
+  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets, hooks, boost: paidEp - rawEp, contracts };
 }

@@ -13,8 +13,10 @@ import { botReport, fmtMin } from '../descent/bot';
 import { Box, Icon, Row, Outranked, cssVars } from './parts';
 import { PaneWinch } from './descent/WinchRoom';
 import { PaneRig } from './descent/Rig';
+import { PaneContracts } from './descent/Contracts';
+import { archive, stars, nextStar, masteryMult } from '../descent/perks';
 
-const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', winch: 'Winch Room', rig: 'Rig', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
+const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', winch: 'Winch Room', rig: 'Rig', contracts: 'Contracts', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
 
 export function Drawer() {
   const { V } = useGame();
@@ -46,6 +48,7 @@ export function Drawer() {
             tab === 'levels' ? <PaneLevels /> :
             tab === 'winch' ? <PaneWinch /> :
             tab === 'rig' ? <PaneRig /> :
+            tab === 'contracts' ? <PaneContracts /> :
             <PaneSettings confirm={confirm} setConfirm={setConfirm} confirmD={confirmD} setConfirmD={setConfirmD} />
           )}
         </div>
@@ -143,6 +146,7 @@ function PaneCodex({ f, set }: { f: CodexF; set: (p: Partial<CodexF>) => void })
             <div key={b.name} className={`card ${hits ? '' : 'locked'}${desc && !l ? ' unlic' : ''}`} style={cssVars({ '--c': TIERS[b.tier + 1].color })}>
               <Icon b={b} /><span className="nm">{b.name}</span><span className="ds">{b.desc}</span>
               <span className="ft"><span><b>{fmt(b.ep)}</b> EP{desc && <Trend name={b.name} d={d} />}</span><span>1 in {odds < 10 ? odds.toFixed(1) : fmt(odds)}</span><span>{hits ? fmt(hits) + '×' : 'Not found'}</span></span>
+              {desc && hits > 0 && <Mastery hits={hits} />}
               {buy}
             </div>
           );
@@ -150,6 +154,13 @@ function PaneCodex({ f, set }: { f: CodexF; set: (p: Partial<CodexF>) => void })
       )}
     </div>
   </>;
+}
+/** Mastery stars: [**..] ×2 XP · 50 more to ***. */
+function Mastery({ hits }: { hits: number }) {
+  const k = stars(hits), nx = nextStar(hits), m = masteryMult(hits);
+  return <span className={'mastery m' + k} data-stars={k} title={`Mastery: lifetime hits multiply this badge's XP. Stars at ${PACING.mastery.at.join(', ')} hits.`}>
+    [{'*'.repeat(k)}{'.'.repeat(4 - k)}]{m > 1 && <b> ×{m}</b>}{nx !== null && <i> {fmt(nx - hits)} to {'*'.repeat(k + 1)}</i>}
+  </span>;
 }
 /** More or less EP than at the depth above, or new at this depth. */
 function Trend({ name, d }: { name: string; d: number }) {
@@ -162,15 +173,18 @@ function Trend({ name, d }: { name: string; d: number }) {
 
 function PaneSets() {
   const { S, D, V } = useGame();
-  const badges = V.mode === 'descent' ? D.meta.badges : S.badges;
+  const desc = V.mode === 'descent', badges = desc ? D.meta.badges : S.badges;
   return <>
-    <p>Sets group badges into collections. They don't change your score. Finish all 16 for bragging rights.</p>
+    {desc
+      ? <p>Sets group badges into collections, counted over every dive. In Descent each finished set grants a perk that lasts forever. The <b>Archive</b> is 1% for every badge you've ever found: <b id="archive">{archive(D.meta)}%</b> of 233%.</p>
+      : <p>Sets group badges into collections. They don't change your score. Finish all 16 for bragging rights.</p>}
     <div className="sets">{SETS.map(s => {
-      const n = setDone(badges, s), full = n === s.members.length;
+      const n = setDone(badges, s), full = n === s.members.length, pk = desc ? PACING.setPerks[s.name] : null;
       return (
-        <div key={s.name} className={full ? 'set full' : 'set'}>
+        <div key={s.name} className={full ? 'set full' : 'set'} data-set={s.name}>
           <h4>{s.name}<span>{n}/{s.members.length}</span></h4>
           <div className="bar"><i style={{ width: `${100 * n / s.members.length}%` }} /></div>
+          {pk && <p className={'perk' + (full ? ' on' : '')}>{full ? '[x]' : '[ ]'} {pk.text}</p>}
           <p>{s.desc} {s.members.map((m, i) => <span key={m}>{i > 0 && ', '}{badges[m] ? <b>{m}</b> : m}</span>)}</p>
         </div>
       );
@@ -235,6 +249,8 @@ function PaneHow() {
     <h3>Holds and Mulligans</h3><p>Every level-up grants a Hold charge and a Mulligan. Click a reel, or press Shift+1 to Shift+7, to lock it: on the next press its digit from your last roll stays and only the open reels spin, which spends the charge. One reel always stays open, and at depth 6 the carry reel never holds, so a held roll there lands 0 to 999,999. You can store 1 Hold, more with the Clamp in the Winch Room, and up to 3 Mulligans. While you hold a Mulligan, a short window opens after the reels stop: G throws the number back and sounds again, before anything is paid, and Space keeps it.</p>
     <h3>Bonus soundings, pity and Fever</h3><p>Every 10th roll is a <b>bonus sounding</b>: Luck ×2 and Salvage ×2. The counter under Roll counts down to it, and the Lure in the Winch Room brings it closer, down to every 5th. The <b>pity</b> meter counts rolls since your last Epic or better (the top 10% at every depth): from roll 20 each roll adds 0.2 Luck, and roll 35 is guaranteed Epic or better. <b>Heat</b> builds with every good roll and cools with every Common one and while you wait. When it fills, <b>Fever</b> starts: MULT ×2 until it burns down, and only Rare or better rolls feed it.</p>
     <h3>Flotsam and tonics</h3><p>About one roll in 25 drops a crate. Press C to open it: a 3-reel slot lands on Salvage ($), Nodules (N), a Hold charge (H) or a tonic (T), and two or three of a kind pay more. Tonics last a number of rolls, never minutes, so they wait while you're away: Lucky Brine is Luck +1, Quick Tide plays at Turbo, and the Magnet doubles Salvage.</p>
+    <h3>Contracts</h3><p>Three contracts run at once (press K): find a badge a few times, string together good rolls, earn some XP or Salvage. Each pays Nodules, a Hold charge or a tonic, and a new one arrives a few rolls after one finishes. A reroll costs 5 Salvage.</p>
+    <h3>Sets, the Archive and mastery</h3><p>In Descent every finished set grants a perk forever, even after you Resurface: Lucky Sevens adds Luck, Periodic Table pays a Nodule more for every first find, and so on (see Sets). The Archive counts 1% for every badge you've ever found. Mastery counts lifetime hits: at 10, 50, 250 and 1,000 hits a licensed badge pays ×1.5, ×2, ×3 and ×5 XP, so the badges you see most keep getting better. The XP line's paid EP includes mastery; the EP counter never does.</p>
     <h3>Near misses</h3><p>After a roll, one line may name the richest licensed Rare or better badge that a single changed digit would have paid, with its true EP: <i>1 digit from Palindrome (+50,025): 12_221</i>. It's an honest neighbour of your number, not a tease: every number stays equally likely.</p>
     <h3>Licences</h3><p>A dive starts with Even, Odd and the Single Digit family (Zero to Nine) licensed. Every other badge still triggers, lights its digits and counts toward your EP and tier, but shows as an <b>unknown signal</b> and pays no XP. Licence badges in the Badges tab with Salvage. Each licence costs more than the last (×1.25), and a badge your depth can't roll yet costs half. On average every badge pays about 100 EP a roll, so each licence is worth about the same; rare ones pay it all at once. A licensed badge outranked in its family by an unlicensed one pays nothing.</p>
     <h3>Salvage</h3><p>Every roll also pays Salvage: the square root of how many typical rolls it's worth, rounded up. A typical roll pays 1, a roll worth 100 typical ones pays 10. Spend it in the Winch Room on Ballast Tanks (MULT), Salvage Nets, the Winch (a faster reveal; level 5 unlocks Fast and level 10 Turbo) and Sonar (Luck).</p>

@@ -76,6 +76,13 @@ export function parseDescent(raw: string | null): DSave {
     r.bonusIn = Math.min(every - 1, Math.floor(r.bonusIn)); r.pity = Math.min(P.pity.hard - 1, Math.floor(r.pity));
     r.heat = Math.min(1, r.heat); r.fever = r.fever === true; r.crates = Math.min(P.flotsam.max, Math.floor(r.crates));
     for (const k of Object.keys(r.tonics) as (keyof typeof r.tonics)[]) r.tonics[k] = Math.floor(r.tonics[k]);
+    // contracts: well-formed ones only, at most `slots` between active and waiting
+    const kinds = ['find', 'tier', 'xp', 'fever', 'fresh', 'salvage'], num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+    const rwOk = (w: unknown) => isObj(w) && (w.t === 'hold' || (w.t === 'nodules' && num(w.v)) || (w.t === 'tonic' && ['brine', 'tide', 'magnet'].includes(w.id as string)));
+    r.contracts = (Array.isArray(r.contracts) ? r.contracts : []).filter((c: unknown) => isObj(c) && kinds.includes(c.kind as string) && num(c.need) && num(c.have) && num(c.id) && rwOk(c.reward)
+      && (c.kind !== 'find' || (typeof c.name === 'string' && BY_NAME.has(c.name))) && (c.kind !== 'tier' || (num(c.tier) && num(c.within) && Array.isArray(c.recent)))).slice(0, P.contracts.slots);
+    r.cwait = (Array.isArray(r.cwait) ? r.cwait : []).filter(num).map(Math.floor).slice(0, P.contracts.slots - r.contracts.length);
+    r.cseq = Math.max(Math.floor(r.cseq), ...r.contracts.map(c => c.id));
     m.log = m.log.filter(isLog).slice(0, 300).map(l => ({ ...l, x: typeof l.x === 'number' ? l.x : l.t }));
     m.best = Object.fromEntries(Object.entries(m.best).filter(([k, b]) => /^[1-6]$/.test(k) && isBest(b)));
     m.badges = Object.fromEntries(Object.entries(m.badges).filter(([, v]) => typeof v === 'number' && v > 0));

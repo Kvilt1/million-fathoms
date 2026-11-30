@@ -2,6 +2,7 @@
 import { PACING } from './pacing';
 import { STATS, BADGES_AT, badgeAt } from './score';
 import { SHOP_IDS, type DSave, type DSpeed, type ShopId } from './state';
+import { perk } from './perks';
 
 const P = PACING;
 export const fmtS = (v: number) => Math.floor(v + 1e-9).toLocaleString('en-US');
@@ -9,7 +10,7 @@ export const fmtS = (v: number) => Math.floor(v + 1e-9).toLocaleString('en-US');
 /** Salvage a roll pays before multipliers: ceil(sqrt(EP ÷ the depth's median)), at least 1. */
 export const salvageBase = (total: number, d: number) => Math.max(P.salvage.min, Math.ceil(Math.sqrt(Math.max(0, total) / STATS[d - 1].median) - 1e-9));
 /** The Salvage multiplier from Salvage Nets and run stats. */
-export const salvageMult = (s: DSave) => 1 + P.shop.nets.per * s.run.shop.nets + s.run.perks.salvage;
+export const salvageMult = (s: DSave) => 1 + P.shop.nets.per * s.run.shop.nets + s.run.perks.salvage + perk(s.meta, 'salvage');
 
 /* ---------- The Winch Room ---------- */
 export interface ShopItem { id: ShopId; name: string; what: string; now: (lvl: number) => string }
@@ -42,7 +43,7 @@ export const isLicensed = (s: DSave, name: string) => s.run.licences.includes(na
 /** Salvage for a licence: base × growth^(bought this dive), halved for a badge your depth can't roll yet. */
 export function licenceCost(s: DSave, name: string) {
   const L = P.licences, deeper = badgeAt(name, s.run.depth).count === 0;
-  return Math.ceil(L.base * L.growth ** s.run.bought * (deeper ? L.deeper : 1));
+  return Math.ceil(L.base * L.growth ** s.run.bought * (deeper ? L.deeper : 1) * (1 - perk(s.meta, 'licence')));
 }
 export function buyLicence(s: DSave, name: string) {
   if (isLicensed(s, name) || !badgeAt(name, 1)) return false;
@@ -59,7 +60,7 @@ export function steadiestUnlicensed(s: DSave) {
 }
 
 /* ---------- Luck, the Winch and speeds ---------- */
-export const luckOf = (s: DSave) => Math.min(P.luck.max, P.luck.base + P.shop.sonar.per * s.run.shop.sonar + s.run.perks.luck);
+export const luckOf = (s: DSave) => Math.min(P.luck.max, P.luck.base + P.shop.sonar.per * s.run.shop.sonar + s.run.perks.luck + perk(s.meta, 'luck'));
 export const winchFactorAt = (lvl: number) => P.shop.winch.per ** lvl;
 export const winchFactor = (s: DSave) => winchFactorAt(s.run.shop.winch);
 /** Speeds the Winch has unlocked, slowest first. */
