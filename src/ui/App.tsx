@@ -61,7 +61,7 @@ export function App() {
         <section className="console" aria-label="Roll console">
           <div className="machine">
             <Box title="/dev/lead0" right={`0..${desc ? sizeAt(V.reelDepth) - 1 : 1000000}`} />
-            <div className="reels" id="reels" ref={reels} aria-hidden="true" />
+            <div className="reels" id="reels" ref={reels} aria-hidden="true" data-lockable={desc || undefined} />
             <div className="hex" id="hex" aria-hidden="true" />
           </div>
           {desc && <LevelBar />}

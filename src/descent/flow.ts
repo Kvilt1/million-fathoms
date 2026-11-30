@@ -14,6 +14,7 @@ import { chooseNumber, type Dice, type Sounding } from './sounding';
 import { settleRoll, multOf, termsFor, typicalXp, type Breakdown, type Term } from './settle';
 import { fireText, MOD, type ModId } from './modules';
 import { takePick, rerollPick, fillOffers, buyModule, rerollOffers, buySlot, toggleSlot, slotsOf } from './picks';
+import { spendHold, toggleLock, lockPos, lockLen, reelOf, holdCap, mullCap } from './holds';
 import { PACING } from './pacing';
 import type { Stage } from '../game/controller';
 
@@ -23,6 +24,7 @@ const saveD = () => saveDescent(D);
 let st: Stage;
 export function initFlow(stage: Stage) {
   st = stage;
+  st.Reel.onReel(i => { if (st.V.mode === 'descent') lockReel(i); });
   if (migrated) setTimeout(() => { st.toast(`Descent 2.0: your old dive became ${migrated} Pressure (+${migrated * 2}% XP for good) and ${D.meta.nodules} Nodules`); st.emit(); }, 900);
 }
 
@@ -34,11 +36,15 @@ const LIVE: Dice = { draw: rollAt, rng: () => { crypto.getRandomValues(u32); ret
 export interface DHud {
   salvage: number; luck: number; mult: number; /** XP of a typical roll now */ per: number;
   nodules: number; /** picks waiting */ picks: number; /** slotted modules, and how many slots there are */ modules: ModId[]; slots: number;
+  /** Hold charges, Mulligans, their caps, and reels locked for the next press */ holds: number; holdCap: number; mulls: number; mullCap: number; locked: number;
 }
 /** The last roll's XP line: paid EP × MULT = XP. */
 export interface XpLine { base: number; mult: number; xp: number }
 export function syncHud() {
-  st.V.dh = { salvage: D.run.salvage, luck: luckOf(D), mult: multOf(termsFor(D)), per: typicalXp(D), nodules: D.meta.nodules, picks: D.run.picks.length, modules: [...D.run.modules], slots: slotsOf(D) };
+  st.V.dh = {
+    salvage: D.run.salvage, luck: luckOf(D), mult: multOf(termsFor(D)), per: typicalXp(D), nodules: D.meta.nodules, picks: D.run.picks.length, modules: [...D.run.modules], slots: slotsOf(D),
+    holds: D.run.holds, holdCap: holdCap(D), mulls: D.run.mulls, mullCap: mullCap(D), locked: D.run.lock.length,
+  };
 }
 function showLvl(p: Progress, snap: boolean) { st.V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p), snap }; }
 const ghostLine = (s: Sounding) => s.ghosts.length ? `sonar kept ${fmt(s.n)} over ${s.ghosts.map(g => fmt(g.n)).join(', ')}` : null;
@@ -61,30 +67,35 @@ export async function play(force: number | null = null, { preview = false, depth
   const now = performance.now(), dt = lastPress ? Math.min(30, (now - lastPress) / 1000) : 0;
   if (!preview) lastPress = now;
   const speed: RunSpeed = document.hidden ? 'instant' : speedOf(D);
-  const snd: Sounding = force != null ? { n: force, r: scoreAt(force, d), ghosts: [], luck: 1 } : chooseNumber(D, d, LIVE);
+  // A lock spends its Hold charge on this press: the locked digits stay and only the open reels roll.
+  const held = force == null && !preview ? spendHold(D) : null;
+  if (held) Reel.setHeld(held.split('').map((c, i) => [reelOf(d, i), c !== '_'] as const).reduce<boolean[]>((m, [k, v]) => { m[k] = v; return m; }, []));
+  else if (!preview) Reel.setHeld([]);
+  let snd: Sounding = force != null ? { n: force, r: scoreAt(force, d), ghosts: [], luck: 1 } : chooseNumber(D, d, LIVE, held);
+  V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip';
+  st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
+  V.haulTitle = preview ? 'Replay' : `Roll ${fmt(D.meta.rolls + 1)}`; V.haulCount = '';
+  V.stamp = { text: '', mythic: false, hit: 0 }; V.xpline = null; V.ghost = null;
+  const top = d - 1;
+  if (speed !== 'instant') {
+    V.haul = { rows: [], outranked: [] }; st.tweenEP(0, 0); V.meta = { text: held ? `Holding ${held.replace(/_/g, '?')}...` : 'Sounding...' }; syncHud(); st.emit();
+    Scene.sink(top, speed === 'show' ? 7 : 16);
+    if (speed === 'show') Sound.press();
+    Sound.music?.cue({ type: 'press', speed: musicSpeed(speed) });
+    snd = await spinIn(snd, d, speed, held, force == null && !preview);
+  }
   const r = snd.r, n = snd.n;
-  // Settle first, then animate what it paid. A replay settles a throwaway copy so its XP line still shows.
+  // Settle once the number is final, then animate what it paid. A replay settles a throwaway copy so its XP line still shows.
   const b = settleRoll(preview ? structuredClone(D) : D, r, { dt, rng: LIVE.rng });
   if (!preview) last = b;
   // The lead sinks with the XP the roll pays, so unknown signals don't move it.
-  const top = d - 1, zoneOf = (paid: number) => leadU(b.before.xp + (preview ? 0 : paid * b.mult), d);
+  const zoneOf = (paid: number) => leadU(b.before.xp + (preview ? 0 : paid * b.mult), d);
   r.u = zoneOf(b.base); r.fm = Math.round(fathoms(r.u));
-  V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip';
-  st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
-  V.haulTitle = preview ? 'Replay' : `Roll ${fmt(D.meta.rolls)}`; V.haulCount = '';
-  V.stamp = { text: '', mythic: false, hit: 0 }; V.xpline = null; V.ghost = null;
 
   if (speed === 'instant') {
     Reel.setNow(n); st.setHex(n); V.haul = { rows: [], outranked: [] };
     Scene.sink(r.u, 30); st.tweenEP(r.total, 0); st.emit();
   } else {
-    V.haul = { rows: [], outranked: [] }; st.tweenEP(0, 0); V.meta = { text: 'Sounding...' }; st.emit();
-    Scene.sink(top, speed === 'show' ? 7 : 16);
-    if (speed === 'show') Sound.press();
-    Sound.music?.cue({ type: 'press', speed: musicSpeed(speed) });
-    const cfg = REELS[speed], tense = speed === 'show' ? TENSE[r.tier] : 0;
-    st.scrambleHex(sizeAt(d));
-    await Reel.spin(n, { spinMs: cfg.spin, stagger: cfg.stagger, tense, skip: () => G.skip });
     st.setHex(n); V.ghost = ghostLine(snd);
     Scene.sink(top + .05, 6); if (speed === 'show' && !G.skip) Sound.plunge();
     await reveal(b, speed, zoneOf);
@@ -94,6 +105,38 @@ export async function play(force: number | null = null, { preview = false, depth
   }
   return finish(b, speed, preview);
 }
+
+/* The reels spin to the sounded number. While a Mulligan is held, a short window follows: G throws the
+   number back and sounds again (keeping any hold), Space keeps it, and the window closes by itself. */
+async function spinIn(snd: Sounding, d: number, speed: DSpeed, held: string | null, canMull: boolean) {
+  const { G, Reel, Sound } = st;
+  for (;;) {
+    const cfg = REELS[speed], tense = speed === 'show' ? TENSE[snd.r.tier] : 0;
+    st.scrambleHex(sizeAt(d));
+    await Reel.spin(snd.n, { spinMs: cfg.spin, stagger: cfg.stagger, tense, skip: () => G.skip });
+    if (!canMull || D.run.mulls <= 0 || G.skip) return snd;
+    st.setHex(snd.n);
+    if (!await mullWindow(speed)) return snd;
+    D.run.mulls--; syncHud(); saveD();
+    Sound.plunge(); if (speed === 'show') Sound.press();
+    st.V.meta = { text: 'Mulligan: sounding again...' }; st.emit();
+    snd = chooseNumber(D, d, LIVE, held);
+  }
+}
+let mullDone: ((use: boolean) => void) | null = null, mullKey = 0;
+function mullWindow(speed: DSpeed) {
+  return new Promise<boolean>(res => {
+    const ms = DESCENT[speed].mull;
+    document.documentElement.style.setProperty('--mull-ms', ms + 'ms');
+    st.V.mull = { left: D.run.mulls, key: ++mullKey }; st.V.meta = { text: 'Keep it? G throws it back' }; st.emit();
+    const t = setTimeout(() => mullDone?.(false), ms);
+    mullDone = use => { clearTimeout(t); mullDone = null; st.V.mull = null; st.emit(); res(use); };
+  });
+}
+/** G during the window: throw the number back. */
+export function mulligan() { if (!mullDone) return false; mullDone(true); return true; }
+/** Space during the window: keep the number. */
+export function keep() { mullDone?.(false); }
 
 /* One badge at a time, cheapest first, each lighting the digits that earned it. Common badges flash by
    (and cascade together at Turbo); the Winch shortens every hold. A licensed badge adds to the XP line;
@@ -166,6 +209,7 @@ async function finish(b: Breakdown, speed: RunSpeed, preview: boolean) {
   if (!preview) { notify(b); saveD(); }
   st.emit();
   if (!preview) await climb(b, speed);
+  if (!preview) applyHeld();
   syncHud(); G.busy = false; V.rollLabel = 'Roll';
   st.emit();
   if (r.tier === 6 && !instant && !preview) await st.mythicCard(r);
@@ -236,8 +280,9 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
 /* ---------- The resting console ---------- */
 export function rest() {
   const { V, Reel, Scene } = st;
-  V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; Reel.highlight(0, null);
+  V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; Reel.highlight(0, null);
   Reel.setCount(reelsAt(D.run.depth)); V.reelDepth = D.run.depth; st.refreshStats(); showLvl(D.run, true); syncHud();
+  applyHeld();
   const last = D.meta.last;
   if (last) {
     const r = scoreAt(last.n, last.d);
@@ -273,6 +318,26 @@ export function licence(name: string) {
   st.emit();
   return true;
 }
+/* ---------- Holds ---------- */
+/** Mark the locked reels. */
+function applyHeld() { const d = D.run.depth; st.Reel.setHeld(Array.from({ length: reelsAt(d) }, (_, i) => D.run.lock.includes(lockPos(d, i)))); }
+/** Lock or unlock reel i (from the left) for the next press. Click a reel, or Shift+1 to Shift+7. */
+export function lockReel(i: number) {
+  const { G, V, Sound } = st;
+  if (G.busy || V.pickOpen || V.mode !== 'descent') return false;
+  const d = D.run.depth, pos = lockPos(d, i);
+  if (pos < 0) { st.toast('The carry reel never holds'); st.emit(); return false; }
+  if (!toggleLock(D, pos)) {
+    st.toast(!D.run.holds ? 'No Hold charges. Every level-up grants one; the Clamp stores more'
+      : lockLen(d) < 2 ? 'Holds need two reels: one always stays open'
+      : D.meta.last?.d !== d ? 'Roll first: a hold keeps digits of your last roll at this depth'
+      : 'One reel always stays open');
+    st.emit(); return false;
+  }
+  Sound.ui(); applyHeld(); syncHud(); saveD(); st.emit();
+  return true;
+}
+
 /* ---------- Picks and the Rig ---------- */
 /** Open the oldest waiting pick, if there is one and nothing else is busy. */
 export function openPick() {
@@ -346,8 +411,11 @@ export function jump(level: number, into = 0) {
   st.emit();
 }
 /** Dev and tests: hand out currencies and upgrades. */
-export function give(o: { salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[] }) {
+export function give(o: { salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number }) {
   if (o.salvage) D.run.salvage += o.salvage;
+  // holds and mulls set the count (for tests), within the caps
+  if (o.holds != null) D.run.holds = Math.max(0, Math.min(holdCap(D), o.holds));
+  if (o.mulls != null) D.run.mulls = Math.max(0, Math.min(mullCap(D), o.mulls));
   if (o.nodules) D.meta.nodules += o.nodules;
   if (o.modules) { D.run.modules = o.modules.filter(id => MOD[id]).slice(0, slotsOf(D)); D.run.stash = D.run.stash.filter(id => !D.run.modules.includes(id)); }
   if (o.licences) (o.licences === 'all' ? [...BY_NAME.keys()] : o.licences).forEach(n => BY_NAME.has(n) && grantLicence(D, n));

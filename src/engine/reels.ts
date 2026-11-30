@@ -1,7 +1,9 @@
 /* The reel counter: seven reels in Classic, one to seven in Descent. Builds its own DOM inside the box
    React gives it, for 60 fps spinning. Commas group the reels in threes from the right.
    With reduced motion the reels don't scroll: each one dims while "spinning" and snaps to its digit
-   at the same moment it would have landed, so the rhythm and sounds stay. */
+   at the same moment it would have landed, so the rhythm and sounds stay.
+   Descent can hold reels: a held reel is marked, stays still while the others spin, and clicking any reel
+   reports its index (left to right) to `onReel`. */
 import { clamp, lerp } from '../game/score';
 import type { Sound } from './sound';
 import type { Highlight } from '../game/highlights';
@@ -9,13 +11,15 @@ import type { Highlight } from '../game/highlights';
 type Reel = { el: HTMLDivElement; strip: HTMLDivElement; pos: number };
 
 export function createReels(box: HTMLElement, sound: Sound, reduced = false) {
-  let reels: Reel[] = [], K = 7;
+  let reels: Reel[] = [], K = 7, held: boolean[] = [];
+  let onReel: ((i: number) => void) | null = null;
   /** Rebuild with k reels. The `enter` new reels on the left slide in; the rest keep their digits. */
   function build(k: number, enter = 0) {
     const keep = reels.map(r => r.pos);
     box.replaceChildren(); reels = [];
     for (let i = 0; i < k; i++) {
       const el = document.createElement('div'); el.className = 'reel off' + (i < enter ? ' enter' : '');
+      el.addEventListener('click', () => onReel?.(i));
       const strip = document.createElement('div'); strip.className = 'strip';
       strip.innerHTML = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map(d => `<span>${d}</span>`).join('');
       el.append(strip); box.append(el);
@@ -23,9 +27,11 @@ export function createReels(box: HTMLElement, sound: Sound, reduced = false) {
       reels.push({ el, strip, pos: old ?? 0 });
       if (i < k - 1 && (k - 1 - i) % 3 === 0) { const c = document.createElement('div'); c.className = 'comma'; c.textContent = ','; box.append(c); }
     }
-    K = k;
+    K = k; held = [];
   }
   build(7);
+  /** Mark held reels (true at a reel's index). Held reels stay still on the next spin. */
+  function setHeld(mask: boolean[]) { held = reels.map((_, i) => !!mask[i]); reels.forEach((r, i) => r.el.classList.toggle('held', held[i])); }
   let cell = 80, raf = 0;
   const place = (r: Reel) => { r.strip.style.transform = `translate3d(0,${-((r.pos % 10 + 10) % 10) * cell}px,0)`; };
   const measure = () => { cell = reels[0].el.offsetHeight || 80; reels.forEach(place); };
@@ -39,9 +45,9 @@ export function createReels(box: HTMLElement, sound: Sound, reduced = false) {
       cancelAnimationFrame(raf);
       type Plan = { r: Reel; target: number; stopAt: number; v: number; from: number; to: number; tween: { t0: number; d: number } | null; done: boolean };
       const d = digitsOf(n), t0 = performance.now(), plan: Plan[] = reels.map((r, i) => ({
-        r, target: d[i], stopAt: spinMs + i * stagger + (i === K - 1 ? tense : 0), v: 26 + i * 3, from: 0, to: 0, tween: null, done: false,
+        r, target: d[i], stopAt: spinMs + i * stagger + (i === K - 1 ? tense : 0), v: 26 + i * 3, from: 0, to: 0, tween: null, done: !!held[i],
       }));
-      reels.forEach(r => { r.el.classList.remove('off', 'tense', 'land'); r.el.classList.toggle('blank', reduced); });
+      reels.forEach((r, i) => { if (held[i]) return; r.el.classList.remove('off', 'tense', 'land'); r.el.classList.toggle('blank', reduced); });
       if (tense && K === 1) reels[0].el.classList.add('tense');
       const last = plan[K - 1], before = plan[K - 2];
       let prev = t0, lastBeat = 0, cancelled = false;
@@ -112,6 +118,9 @@ export function createReels(box: HTMLElement, sound: Sound, reduced = false) {
     return { x: (x0 + x1) / 2, y };
   }
   const clear = () => highlight(0, null);
-  return { measure, setCount, count: () => K, setNow: (n: number) => { clear(); setNow(n); }, spin: (n: number, o: Parameters<typeof spin>[1]) => { clear(); return spin(n, o); }, tint, allOff, highlight };
+  return {
+    measure, setCount, count: () => K, setNow: (n: number) => { clear(); setNow(n); }, spin: (n: number, o: Parameters<typeof spin>[1]) => { clear(); return spin(n, o); }, tint, allOff, highlight,
+    setHeld, onReel: (cb: ((i: number) => void) | null) => { onReel = cb; },
+  };
 }
 export type Reels = ReturnType<typeof createReels>;

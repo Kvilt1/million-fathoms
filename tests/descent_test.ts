@@ -22,6 +22,7 @@ import { runBot } from '../src/descent/bot';
 import { fireAll, MODULES, MOD_IDS, type ModCtx, type ModId } from '../src/descent/modules';
 import { drawPick, takePick, rerollPick, slotsOf, slotCost, buySlot, buyModule, fillOffers, toggleSlot, addModule, salvageBundle } from '../src/descent/picks';
 import { descentRollMs, dHold } from '../src/game/timing';
+import { holdCap, mullCap, lockLen, lockPos, reelOf, canLock, toggleLock, pattern, spendHold, drawHeld, grantCharges } from '../src/descent/holds';
 
 const fails: string[] = [];
 const ok = (cond: boolean, what: string) => { console.log(cond ? '  ok  ' : '  FAIL', what); if (!cond) fails.push(what); };
@@ -235,6 +236,42 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(!toggleSlot(h, 'ballast') && toggleSlot(h, 'echo') && toggleSlot(h, 'ballast') && h.run.modules.join() === 'prime,meme,ballast' && h.run.stash.join() === 'echo', 'unslot one to slot another');
   ok(MOD_IDS.length === 13, 'every module has an id');
 }
+/* ---------- Holds and Mulligans ---------- */
+{
+  ok(lockLen(1) === 1 && lockLen(5) === 5 && lockLen(6) === 6 && lockPos(6, 0) === -1 && lockPos(6, 3) === 2 && reelOf(6, 2) === 3 && lockPos(4, 2) === 2 && reelOf(4, 2) === 2, 'lock positions skip the carry reel at depth 6');
+  const s = freshSave(); s.run.depth = 4;
+  ok(!canLock(s) && !toggleLock(s, 0), 'nothing locks before a roll at this depth, or without a charge');
+  s.meta.last = { n: 4729, d: 4 }; ok(!toggleLock(s, 0), 'no Hold charge, no lock');
+  s.run.holds = 1;
+  ok(toggleLock(s, 0) && toggleLock(s, 2) && toggleLock(s, 1) && !toggleLock(s, 3) && pattern(s) === '472_', 'locks keep the last roll\'s digits, and one reel always stays open (472_)');
+  ok(toggleLock(s, 1) && pattern(s) === '4_2_' && !toggleLock(s, 7), 'a second click unlocks; positions past the reels are refused');
+  const d = seeded(3), xs = Array.from({ length: 3000 }, () => drawHeld('4_2_', d));
+  ok(xs.every(x => Math.floor(x / 1000) === 4 && Math.floor(x / 10) % 10 === 2) && new Set(xs).size === 100, 'a held roll keeps its locked digits and draws the open ones (all 100 of 4?2?)');
+  const p = spendHold(s);
+  ok(p === '4_2_' && s.run.holds === 0 && !s.run.lock.length && spendHold(s) === null, 'pressing spends the charge and clears the lock');
+  s.meta.last = { n: 37, d: 4 }; s.run.holds = 1; toggleLock(s, 0); toggleLock(s, 1);
+  ok(pattern(s) === '00__', 'short numbers lock as their leading zeros (37 at depth 4 is 0037)');
+  const six = freshSave(); six.run.depth = 6; six.run.holds = 1; six.meta.last = { n: 1000000, d: 6 };
+  ok(toggleLock(six, 0) && pattern(six) === '0_____' && Array.from({ length: 200 }, () => drawHeld(pattern(six)!, d)).every(x => x < 100000), 'depth 6: 1,000,000 locks as 000000 under the carry reel, and a held roll lands under 1,000,000');
+  const one = freshSave(); one.run.holds = 1; one.meta.last = { n: 7, d: 1 };
+  ok(!toggleLock(one, 0), 'one reel can\'t be held');
+  ok(chooseNumber(s, 4, seededDice(9), '4_2_').n.toString().match(/^4\d2\d$/) !== null, 'chooseNumber rolls only the open reels of a held pattern');
+  const g = freshSave();
+  ok(holdCap(g) === 1 && mullCap(g) === 3, 'you store 1 Hold and 3 Mulligans');
+  grantCharges(g, 2); ok(g.run.holds === 1 && g.run.mulls === 2, 'each level-up grants a Hold and a Mulligan, up to the caps');
+  g.run.shop.clamp = 4; grantCharges(g, 9); ok(holdCap(g) === 5 && g.run.holds === 5 && g.run.mulls === 3, 'the Clamp stores up to 5 Holds');
+  const lv = freshSave(), top = scoreAt(7, 1), big = { ...top.paid.find(x => x.name === 'Seven')!, ep: TABLE[1].start + 5 };
+  settleRoll(lv, { ...top, paid: [big], total: big.ep } as ReturnType<typeof scoreAt>, { dt: 0, rng: seeded(1) });
+  ok(lv.run.level === 2 && lv.run.holds === 1 && lv.run.mulls === 1, 'settling a level-up grants the charges');
+  const dg = freshSave(); dg.run.lock = [0]; const big2 = { ...big, ep: TABLE[6].start + 5 };
+  settleRoll(dg, { ...top, paid: [big2], total: big2.ep } as ReturnType<typeof scoreAt>, { dt: 0, rng: seeded(1) });
+  ok(dg.run.depth === 2 && !dg.run.lock.length, 'a new reel clears any lock');
+  const bad = JSON.parse(serializeDescent(freshSave())); bad.run.holds = -4; bad.run.mulls = 'x'; bad.run.lock = [9, 'a', 1];
+  const fixed = parseDescent(JSON.stringify(bad));
+  ok(fixed.run.holds === 0 && fixed.run.mulls === 0 && Array.isArray(fixed.run.lock), 'save repair fixes bad holds, Mulligans and locks');
+  const o = { speed: 'show' as const, reels: 3, tier: 1, badges: [0], outranked: false, events: [], winch: 1 };
+  ok(descentRollMs({ ...o, mullWindows: 1 }) > descentRollMs(o) && descentRollMs({ ...o, mullWindows: 2, mullsUsed: 1 }) > descentRollMs({ ...o, mullWindows: 1 }), 'Mulligan windows and re-spins add play time');
+}
 /* ---------- Roll timing for the bot ---------- */
 {
   const r = scoreAt(42, 3), o = { reels: 3, tier: r.tier, badges: r.paid.map(b => b.tier), outranked: r.outranked.length > 0, events: [], winch: 1 };
@@ -254,7 +291,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
   ok(JSON.stringify(loadDescent()) === JSON.stringify(freshSave()), 'no save: a fresh dive at depth 1, level 1');
   const s = freshSave();
-  Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0 }, licences: ['Even', 'Odd', 'Single Digit', 'Pair', 'Palindrome', 'Flush'], bought: 3 });
+  Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0, clamp: 1 }, holds: 2, mulls: 1, lock: [0, 2], licences: ['Even', 'Odd', 'Single Digit', 'Pair', 'Palindrome', 'Flush'], bought: 3 });
   Object.assign(s.meta, { rolls: 321, life: 999, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1, x: 12000 }], pressure: 2, pressureEarned: 5 });
   s.opts.speed = 'fast';
   saveDescentNow(s);

@@ -8,6 +8,7 @@ import { salvageBase, salvageMult, isLicensed } from './economy';
 import { PACING } from './pacing';
 import { fireAll, type Fire } from './modules';
 import { drawPick, type Rng } from './picks';
+import { grantCharges } from './holds';
 import { SETS, setDone, completeSets, type BadgeSet } from '../game/sets';
 import { badgeAt, type DResult } from './score';
 import type { DSave } from './state';
@@ -76,6 +77,9 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   // every level-up queues a pick; the one that adds a reel offers rare modules
   let picks = 0;
   for (const e of g.events) if (e.type !== 'max') { run.picks.push(drawPick(s, e.type === 'digit' ? 'reel' : 'level', e.level, env.rng)); picks++; }
+  // and grants a Hold charge and a Mulligan; a new reel clears any lock
+  grantCharges(s, picks);
+  if (g.events.some(e => e.type === 'digit')) run.lock = [];
 
   meta.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size, x: xp });
   if (meta.log.length > 300) meta.log.length = 300;

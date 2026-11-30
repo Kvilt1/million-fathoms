@@ -48,7 +48,7 @@ export interface LevelView { level: number; depth: number; have: number; need: n
 export interface View {
   mode: Mode; lvl: LevelView; gain: { key: number; xp: number } | null;
   /** Descent: the HUD's shown values, the last roll's XP line, and Sonar's rejected numbers */ dh: DHud; xpline: XpLine | null; ghost: string | null;
-  /** Descent: the module firing right now, and whether the level-up pick is open */ fire: { id: string; text: string; key: number } | null; pickOpen: boolean;
+  /** Descent: the module firing right now, whether the level-up pick is open, and the Mulligan window */ fire: { id: string; text: string; key: number } | null; pickOpen: boolean; mull: { left: number; key: number } | null;
   /** Descent: the depth the reels are showing, which a replay of an older roll can change */ reelDepth: number;
   haulTitle: string; haulCount: string;
   haul: null | { rows: HaulRow[]; outranked: Badge[] };
@@ -61,7 +61,7 @@ export interface View {
 }
 export const V: View = {
   mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
-  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3 }, xpline: null, ghost: null, fire: null, pickOpen: false,
+  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0 }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',
@@ -292,7 +292,7 @@ function flashText(text: string, color: string, big = false) {
 }
 function flashZone(t: number) { flashText(TIERS[t].zone, TIERS[t].color); }
 export function rollNext() {
-  if (G.busy) { if (!G.skip) Sound.music?.cue({ type: 'skip' }); G.skip = true; if (G.wake) G.wake(); return; }
+  if (G.busy) { if (V.mull) { Flow.keep(); return; } if (!G.skip) Sound.music?.cue({ type: 'skip' }); G.skip = true; if (G.wake) G.wake(); return; }
   if (V.finish || V.drawer.open || V.pickOpen) return;
   if (V.mode === 'descent') Flow.play(); else play(randomRoll());
 }
@@ -362,6 +362,8 @@ function onKeyDown(e: KeyboardEvent) {
     e.preventDefault(); $('btnRoll').classList.add('down'); Sound.init(); rollNext();
   } else if (e.key === 'm' || e.key === 'M') { $('btnSound').click(); }
   else if ((e.key === 'p' || e.key === 'P') && V.mode === 'descent') { Flow.openPick(); }
+  else if ((e.key === 'g' || e.key === 'G') && V.mode === 'descent') { Flow.mulligan(); }
+  else if (e.shiftKey && /^Digit[1-7]$/.test(e.code) && V.mode === 'descent') { Flow.lockReel(+e.code.slice(5) - 1); }
   else if (!e.metaKey && !e.ctrlKey && !e.altKey && (Object.keys(HOTKEY) as Tab[]).some(k => HOTKEY[k] === e.key.toUpperCase() && tabsFor(V.mode).includes(k) && (openDrawer(k), true))) { /* opened */ }
   else if (e.key >= '1' && e.key <= (V.mode === 'descent' ? '3' : '2')) { setSpeed((['show', 'fast', 'turbo'] as const)[+e.key - 1]); }
 }
@@ -398,6 +400,7 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
     descent: {
       scoreAt, setMode, jump: Flow.jump, give: Flow.give, licence: Flow.licence, buy: Flow.buy, levels: TABLE,
       choose: Flow.choose, openPick: Flow.openPick, rigBuy: Flow.rigBuy, rigSlot: Flow.rigSlot, rigToggle: Flow.rigToggle,
+      lock: Flow.lockReel, mulligan: Flow.mulligan, keep: Flow.keep, get mull() { return V.mull; },
       get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; }, get last() { return Flow.last; },
     },
   } });

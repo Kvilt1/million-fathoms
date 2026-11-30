@@ -218,7 +218,7 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.click('[data-buy=ballast]'); await dp.waitForTimeout(80);
   const w1 = await dp.evaluate(() => ({ lvl: MF.descent.state.run.shop.ballast, salv: MF.descent.state.run.salvage, mult: document.getElementById('hMult').textContent }));
   await dp.screenshot({ path: `${OUT}/d1b-winch.png` });
-  expect(w0.items === 4 && w1.lvl === 1 && w1.salv === w0.salv - 15 && w1.mult === 'mult ×1.10', `Winch Room: Ballast Tanks costs 15 Salvage and lifts MULT (${w1.mult})`);
+  expect(w0.items === 5 && w1.lvl === 1 && w1.salv === w0.salv - 15 && w1.mult === 'mult ×1.10', `Winch Room: Ballast Tanks costs 15 Salvage and lifts MULT (${w1.mult})`);
   await dp.keyboard.press('Escape');
   // licences: an unlicensed badge pays no XP until it's licensed in the codex
   await dp.click('[data-open=codex]'); await dp.waitForTimeout(250);
@@ -320,6 +320,40 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   const wait2 = await dp.evaluate(() => !document.getElementById('pick').hidden);
   expect(!wait1.open && /^\d+ picks? waiting \[p\]$/.test(wait1.chip) && wait2, `Esc puts a pick off ("${wait1.chip}") and P opens it again`);
   await dp.keyboard.press('Escape');
+  // holds: clicking a reel locks its digit of the last roll (7 is 07 at depth 2), and the press rolls only the other reel
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); MF.descent.give({ holds: 1, mulls: 0 }); });
+  await dp.waitForTimeout(100);
+  await dp.click('#reels .reel >> nth=0'); await dp.waitForTimeout(100);
+  const h0 = await dp.evaluate(() => ({ held: [...document.querySelectorAll('#reels .reel')].map(r => r.classList.contains('held')), chip: document.getElementById('hHold')?.textContent, lock: MF.descent.state.run.lock }));
+  await dp.screenshot({ path: `${OUT}/d4d-hold.png` });
+  expect(h0.held.join() === 'true,false' && h0.lock.join() === '0' && /^holds 1\/1 · 1 locked$/.test(h0.chip), `clicking a reel locks it ("${h0.chip}")`);
+  await dp.click('#reels .reel >> nth=1'); await dp.waitForTimeout(100);
+  expect(await dp.evaluate(() => MF.descent.state.run.lock.join() === '0' && !document.querySelectorAll('#reels .reel.held')[1]), 'the last open reel can\'t be locked');
+  const r0 = await dp.evaluate(() => MF.descent.state.meta.rolls);
+  await dp.keyboard.press('Space'); await settle(dp);
+  const h1 = await dp.evaluate(() => ({ n: MF.descent.state.meta.last.n, holds: MF.descent.state.run.holds, lock: MF.descent.state.run.lock.length, held: document.querySelectorAll('#reels .reel.held').length, rolls: MF.descent.state.meta.rolls, ups: MF.descent.last.events.length }));
+  expect(h1.n < 10 && h1.holds === Math.min(1, h1.ups) && !h1.lock && !h1.held && h1.rolls === r0 + 1, `the held press keeps the 0 and rolls ${h1.n}, spending the charge (${JSON.stringify(h1)})`);
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
+  // Mulligans: a window after the reels stop; Space keeps the number, G throws it back and sounds again
+  await dp.evaluate(() => MF.descent.give({ mulls: 2 }));
+  await dp.keyboard.press('Space');
+  await dp.waitForSelector('#mull', { timeout: 10000 });
+  const m0 = await dp.evaluate(() => ({ text: document.getElementById('mull').textContent, chip: document.getElementById('hMull')?.textContent, rolls: MF.descent.state.meta.rolls }));
+  await dp.screenshot({ path: `${OUT}/d4e-mulligan.png` });
+  await dp.keyboard.press('Space'); await settle(dp);
+  const m1 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, rolls: MF.descent.state.meta.rolls, gone: !document.getElementById('mull') }));
+  expect(/\[g\] mulligan \(2\)/.test(m0.text) && m0.chip === 'mulligans 2/3' && m0.rolls === r0 + 1 && m1.mulls === 2 && m1.rolls === r0 + 2 && m1.gone, `the Mulligan window opens before the roll is paid, and Space keeps the number ("${m0.chip}")`);
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
+  await dp.keyboard.press('Space');
+  await dp.waitForSelector('#mull', { timeout: 10000 });
+  const g0 = await dp.evaluate(() => MF.descent.state.meta.rolls);
+  await dp.keyboard.press('g');
+  await dp.waitForSelector('#mull', { timeout: 10000 });
+  const g1 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, rolls: MF.descent.state.meta.rolls }));
+  await dp.keyboard.press('g'); await settle(dp);
+  const g2 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, rolls: MF.descent.state.meta.rolls, chip: !!document.getElementById('hMull') }));
+  expect(g0 === r0 + 2 && g1.mulls === 1 && g1.rolls === g0 && g2.mulls === 0 && g2.rolls === g0 + 1 && !g2.chip, 'G throws the number back unpaid and sounds again, until the Mulligans run out');
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
   await dp.evaluate(() => MF.descent.jump(6)); await dp.waitForTimeout(100);
   // progress survives a reload, in Descent mode
   await dp.waitForTimeout(400); await dp.reload(); await dp.waitForTimeout(700);

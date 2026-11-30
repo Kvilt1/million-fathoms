@@ -44,8 +44,12 @@ export function runBot(o: BotOpts): BotRun {
     }
     const speed = speedOf(s);
     if (speed !== 'show') mark(speed === 'fast' ? 'Fast' : 'Turbo');
-    const wf = winchFactor(s), snd = chooseNumber(s, s.run.depth, dice), b = settleRoll(s, snd.r, { dt, rng: dice.rng });
-    const rollMs = descentRollMs({ speed, reels: reelsAt(snd.r.d), tier: snd.r.tier, badges: snd.r.paid.map(x => b.lic.has(x.name) ? x.tier : 0), outranked: snd.r.outranked.length > 0, events: b.events.map(e => e.type), winch: wf, fires: b.fires.length, picks: b.picks });
+    // A Mulligan throws back anything Common or Uncommon while one is held.
+    const wf = winchFactor(s);
+    let snd = chooseNumber(s, s.run.depth, dice), windows = 0, used = 0;
+    while (s.run.mulls > 0) { windows++; if (snd.r.tier > 1) break; s.run.mulls--; used++; snd = chooseNumber(s, s.run.depth, dice); }
+    const b = settleRoll(s, snd.r, { dt, rng: dice.rng });
+    const rollMs = descentRollMs({ speed, reels: reelsAt(snd.r.d), tier: snd.r.tier, badges: snd.r.paid.map(x => b.lic.has(x.name) ? x.tier : 0), outranked: snd.r.outranked.length > 0, events: b.events.map(e => e.type), winch: wf, fires: b.fires.length, picks: b.picks, mullWindows: windows, mullsUsed: used });
     ms += rollMs; dt = rollMs / 1000;
     for (const e of b.events) {
       if (e.type === 'max') { mark(`Lv ${LEVELS} full`); continue; }

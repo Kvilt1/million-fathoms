@@ -67,6 +67,10 @@ export function parseDescent(raw: string | null): DSave {
     r.picks = (Array.isArray(r.picks) ? r.picks : []).filter(p => isObj(p) && (p.kind === 'level' || p.kind === 'reel') && typeof p.level === 'number' && Array.isArray(p.cards) && p.cards.length > 0 && p.cards.every(cardOk)).slice(0, LEVELS);
     r.found = [...new Set((Array.isArray(r.found) ? r.found : []).filter((n: unknown): n is string => typeof n === 'string' && BY_NAME.has(n)))];
     r.streak = Math.floor(r.streak);
+    // holds: whole charges within the caps, and a lock of valid digit positions
+    r.holds = Math.min(P.holds.base + r.shop.clamp, Math.floor(r.holds)); r.mulls = Math.min(P.mulligans.cap, Math.floor(r.mulls));
+    const L = r.depth < 6 ? r.depth : 6;
+    r.lock = [...new Set((Array.isArray(r.lock) ? r.lock : []).filter((v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < L))].sort((a, b) => a - b);
     m.log = m.log.filter(isLog).slice(0, 300).map(l => ({ ...l, x: typeof l.x === 'number' ? l.x : l.t }));
     m.best = Object.fromEntries(Object.entries(m.best).filter(([k, b]) => /^[1-6]$/.test(k) && isBest(b)));
     m.badges = Object.fromEntries(Object.entries(m.badges).filter(([, v]) => typeof v === 'number' && v > 0));

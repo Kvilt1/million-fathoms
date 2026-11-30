@@ -18,6 +18,7 @@ export const SHOP: ShopItem[] = [
   { id: 'nets', name: 'Salvage Nets', what: '+10% Salvage a level', now: l => `+${Math.round(l * P.shop.nets.per * 100)}% Salvage` },
   { id: 'winch', name: 'Winch', what: `Reveal 10% faster a level. Level ${P.winch.fastAt} unlocks Fast, level ${P.winch.turboAt} Turbo`, now: l => l ? `reveal ×${winchFactorAt(l).toFixed(2)}` : 'full-length reveal' },
   { id: 'sonar', name: 'Sonar', what: '+0.1 Luck a level: sound more numbers and keep the best', now: l => `Luck ${(P.luck.base + l * P.shop.sonar.per).toFixed(1)}` },
+  { id: 'clamp', name: 'Clamp', what: `Each level stores one more Hold charge, up to ${P.holds.base + P.shop.clamp.max}`, now: l => `${P.holds.base + l} Hold charge${P.holds.base + l === 1 ? '' : 's'} stored` },
 ];
 export const SHOP_BY_ID = Object.fromEntries(SHOP.map(i => [i.id, i])) as Record<ShopId, ShopItem>;
 /** Salvage for the next level of an upgrade, or Infinity at its maximum. */

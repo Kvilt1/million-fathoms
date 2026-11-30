@@ -27,6 +27,7 @@ export const PACING = {
     nets: { base: 20, growth: 1.15, max: 999, per: 0.1 },      // +10% Salvage
     winch: { base: 25, growth: 1.5, max: 10, per: 0.9 },       // reveal ×0.9 per level; Fast at 5, Turbo at 10
     sonar: { base: 50, growth: 1.6, max: 999, per: 0.1 },      // +0.1 Luck
+    clamp: { base: 100, growth: 2, max: 4, per: 1 },           // +1 Hold charge stored
   },
   winch: { fastAt: 5, turboAt: 10 },
 
@@ -59,6 +60,11 @@ export const PACING = {
     luckyCharm: 1.25, hotHand: 0.5, reunion: 0.25, collector: 0.01, highRollerLow: 0.5, highRollerHigh: 8, highRollerTier: 4,
     zeroPoint: 3, prime: 3, mirror: 4, meme: 5, ascender: 0.3, penny: 1, ballast: 1.5, ballastTier: 1,
   },
+  /** Holds: a charge locks any reels for one press. You can store `base` + Clamp levels. Mulligans throw
+      a number back once the reels stop; you can store `cap`. Every level-up grants one of each. */
+  holds: { base: 1, perLevel: 1 },
+  mulligans: { cap: 3, perLevel: 1 },
+
   /** MULT at which the XP line catches fire. */
   fireAt: 10,
 };

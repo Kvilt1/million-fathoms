@@ -52,11 +52,12 @@ export const dCount = (speed: DSpeed, tier: number, winch = 1) => DREVEAL[speed]
     level:  a level-up moment
     digit:  a digit-up moment: the new reel slides in and the zone name flashes
     enter:  how long the new reel takes to slide in (CSS animation)
-    tick:   each module firing after the badges: MULT ticks up and the module lights */
-export const DESCENT: Record<DSpeed, { climb: number; fill: number; level: number; digit: number; enter: number; tick: number }> = {
-  show: { climb: 600, fill: 650, level: 900, digit: 1900, enter: 800, tick: 380 },
-  fast: { climb: 160, fill: 180, level: 380, digit: 1000, enter: 450, tick: 120 },
-  turbo: { climb: 90, fill: 110, level: 240, digit: 700, enter: 320, tick: 60 },
+    tick:   each module firing after the badges: MULT ticks up and the module lights
+    mull:   the Mulligan window once the reels stop, shown only while you hold a Mulligan */
+export const DESCENT: Record<DSpeed, { climb: number; fill: number; level: number; digit: number; enter: number; tick: number; mull: number }> = {
+  show: { climb: 600, fill: 650, level: 900, digit: 1900, enter: 800, tick: 380, mull: 1300 },
+  fast: { climb: 160, fill: 180, level: 380, digit: 1000, enter: 450, tick: 120, mull: 800 },
+  turbo: { climb: 90, fill: 110, level: 240, digit: 700, enter: 320, tick: 60, mull: 550 },
 };
 /** The reveal's fixed parts (lead pause, closing outranked line) for each Descent speed. */
 export const dReveal = (speed: DSpeed) => REVEAL[speed === 'show' ? 'show' : 'fast'];
@@ -66,10 +67,10 @@ export const PRESS_GAP = 400;
 export const PICK_GAP = 4000;
 /** How long a Descent roll takes from press to the next press, for the pacing bot: spin, suspense, reveal,
     the outranked line, the climb into the level bar and each level-up moment, plus the press gap. */
-export function descentRollMs(o: { speed: DSpeed; reels: number; tier: number; badges: number[]; outranked: boolean; events: string[]; winch: number; fires?: number; picks?: number }) {
+export function descentRollMs(o: { speed: DSpeed; reels: number; tier: number; badges: number[]; outranked: boolean; events: string[]; winch: number; fires?: number; picks?: number; mullWindows?: number; mullsUsed?: number }) {
   const sp = o.speed, reel = REELS[sp], R = dReveal(sp), T = DESCENT[sp];
-  const commons = o.badges.filter(t => t === 0).length;
-  let ms = reel.spin + reel.stagger * Math.max(0, o.reels - 1) + (sp === 'show' ? TENSE[o.tier] : 0) + R.lead;
+  const commons = o.badges.filter(t => t === 0).length, spin = reel.spin + reel.stagger * Math.max(0, o.reels - 1);
+  let ms = spin * (1 + (o.mullsUsed ?? 0)) + (o.mullWindows ?? 0) * T.mull + (sp === 'show' ? TENSE[o.tier] : 0) + R.lead;
   for (const t of o.badges) ms += dHold(sp, t, o.winch, commons);
   if (o.outranked) ms += R.outranked;
   ms += (o.fires ?? 0) * T.tick * o.winch + T.climb;
