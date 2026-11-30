@@ -9,6 +9,7 @@ import { PACING } from './pacing';
 import { fireAll, type Fire } from './modules';
 import { drawPick, type Rng } from './picks';
 import { grantCharges } from './holds';
+import { afterRoll, hookSalvage, type HookEvents } from './hooks';
 import { SETS, setDone, completeSets, type BadgeSet } from '../game/sets';
 import { badgeAt, type DResult } from './score';
 import type { DSave } from './state';
@@ -27,8 +28,9 @@ export interface Breakdown {
   salvage: number;
   /** progress before the roll, and every level-up it caused */ before: Progress; events: LevelEvent[];
   fresh: Set<string>; best: boolean; doneSets: BadgeSet[];
+  /** bonus sounding, pity, Fever, flotsam and tonics */ hooks: HookEvents;
 }
-export interface Env { /** seconds of play since the last press, capped */ dt: number; /** draws pick cards */ rng: Rng }
+export interface Env { /** seconds of play since the last press, capped */ dt: number; /** draws pick cards and flotsam */ rng: Rng }
 
 /** MULT's parts for a roll, in the order the reveal shows them firing. */
 export function termsFor(s: DSave): Term[] {
@@ -36,6 +38,7 @@ export function termsFor(s: DSave): Term[] {
   if (s.run.shop.ballast) t.push({ src: 'Ballast Tanks', kind: 'add', v: P.shop.ballast.per * s.run.shop.ballast });
   if (s.run.perks.mult) t.push({ src: 'Pick bonuses', kind: 'add', v: s.run.perks.mult });
   if (s.meta.pressureEarned) t.push({ src: 'Pressure', kind: 'mul', v: 1 + P.pressureXp * s.meta.pressureEarned });
+  if (s.run.fever) t.push({ src: 'Fever', kind: 'mul', v: P.fever.mult });
   return t;
 }
 
@@ -70,8 +73,9 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   const statics = termsFor(s), staticMult = multOf(statics);
   const terms: Term[] = [...statics, ...fires.flatMap(f => f.kind === 'base' ? [] : [{ src: f.src, kind: f.kind, v: f.v }])];
   const base = paidEp + fires.reduce((a, f) => a + (f.kind === 'base' ? f.v : 0), 0), mult = multOf(terms), xp = Math.round(base * mult);
-  const salvage = salvageBase(r.total, r.d) * salvageMult(s);
+  const salvage = salvageBase(r.total, r.d) * salvageMult(s) * hookSalvage(s);
   run.salvage += salvage;
+  const hooks = afterRoll(s, r.tier, { dt: env.dt, rng: env.rng });
   const before: Progress = { level: run.level, depth: run.depth, xp: run.xp }, g = gain(before, xp);
   run.level = g.p.level; run.depth = g.p.depth; run.xp = g.p.xp;
   // every level-up queues a pick; the one that adds a reel offers rare modules
@@ -83,5 +87,5 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
 
   meta.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size, x: xp });
   if (meta.log.length > 300) meta.log.length = 300;
-  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets };
+  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets, hooks };
 }

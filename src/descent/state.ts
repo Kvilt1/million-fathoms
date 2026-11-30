@@ -6,7 +6,9 @@ import { PACING } from './pacing';
 import type { ModId } from './modules';
 
 export type DSpeed = 'show' | 'fast' | 'turbo';
-export const SHOP_IDS = ['ballast', 'nets', 'winch', 'sonar', 'clamp'] as const;
+export const SHOP_IDS = ['ballast', 'nets', 'winch', 'sonar', 'clamp', 'lure'] as const;
+export const TONIC_IDS = ['brine', 'tide', 'magnet'] as const;
+export type TonicId = typeof TONIC_IDS[number];
 export type ShopId = typeof SHOP_IDS[number];
 export interface DBest { n: number; total: number; tier: number }
 /** One logged roll: number, depth, EP, tier, new badges, and the XP it paid. */
@@ -32,6 +34,9 @@ export interface Run {
   /** run stats from picks: +Salvage multiplier, +Luck, +MULT */ perks: Record<StatId, number>;
   /** Hold charges and Mulligans held, and the reels locked for the next press (digit positions from the
       left, the carry reel not counted) */ holds: number; mulls: number; lock: number[];
+  /** normal rolls before the next bonus sounding (0: the next press is one), and rolls since an Epic+ */ bonusIn: number; pity: number;
+  /** Fever heat (0 to 1) and whether Fever is on */ heat: number; fever: boolean;
+  /** flotsam crates waiting, and rolls left on each tonic */ crates: number; tonics: Record<TonicId, number>;
 }
 export interface Meta {
   /** lifetime Descent rolls, EP and rolls per tier, and the latest 300 rolls, newest first */
@@ -49,12 +54,13 @@ export interface DSave { v: 2; run: Run; meta: Meta; opts: DOpts }
 
 export const freshRun = (): Run => ({
   depth: 1, level: 1, xp: 0, rolls: 0, salvage: 0,
-  shop: { ballast: 0, nets: 0, winch: 0, sonar: 0, clamp: 0 },
+  shop: { ballast: 0, nets: 0, winch: 0, sonar: 0, clamp: 0, lure: 0 },
   licences: [...PACING.licences.start], bought: 0,
   play: 0,
   modules: [], stash: [], offers: [], picks: [], streak: 0, found: [],
   perks: { salvage: 0, luck: 0, mult: 0 },
   holds: 0, mulls: 0, lock: [],
+  bonusIn: PACING.bonus.every - 1, pity: 0, heat: 0, fever: false, crates: 0, tonics: { brine: 0, tide: 0, magnet: 0 },
 });
 export const freshMeta = (): Meta => ({
   rolls: 0, life: 0, tiers: [0, 0, 0, 0, 0, 0, 0], log: [], best: {}, badges: {}, last: null,

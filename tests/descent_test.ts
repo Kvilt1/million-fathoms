@@ -22,6 +22,7 @@ import { runBot } from '../src/descent/bot';
 import { fireAll, MODULES, MOD_IDS, type ModCtx, type ModId } from '../src/descent/modules';
 import { drawPick, takePick, rerollPick, slotsOf, slotCost, buySlot, buyModule, fillOffers, toggleSlot, addModule, salvageBundle } from '../src/descent/picks';
 import { descentRollMs, dHold } from '../src/game/timing';
+import { isBonus, bonusEvery, luckNow, pityLuck, pityForced, afterRoll, openCrate, neighbours, nearMiss, hookSalvage } from '../src/descent/hooks';
 import { holdCap, mullCap, lockLen, lockPos, reelOf, canLock, toggleLock, pattern, spendHold, drawHeld, grantCharges } from '../src/descent/holds';
 
 const fails: string[] = [];
@@ -272,6 +273,75 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   const o = { speed: 'show' as const, reels: 3, tier: 1, badges: [0], outranked: false, events: [], winch: 1 };
   ok(descentRollMs({ ...o, mullWindows: 1 }) > descentRollMs(o) && descentRollMs({ ...o, mullWindows: 2, mullsUsed: 1 }) > descentRollMs({ ...o, mullWindows: 1 }), 'Mulligan windows and re-spins add play time');
 }
+/* ---------- Per-roll hooks ---------- */
+{
+  const P = PACING, rng = seeded(5);
+  // bonus soundings
+  const s = freshSave();
+  ok(s.run.bonusIn === 9 && !isBonus(s) && bonusEvery(s) === 10, 'a dive starts 9 rolls from its first bonus sounding');
+  for (let i = 0; i < 9; i++) afterRoll(s, 1, { dt: 1, rng: () => .9 });
+  const l0 = luckNow(s), sv = hookSalvage(s);
+  ok(isBonus(s) && l0 === 2 && sv === 2, 'the 10th roll is a bonus sounding: Luck ×2, Salvage ×2');
+  const h = afterRoll(s, 1, { dt: 1, rng: () => .9 });
+  ok(h.bonus && s.run.bonusIn === 9 && !isBonus(s), 'after a bonus sounding the countdown restarts');
+  s.run.shop.lure = 5; ok(bonusEvery(s) === 5, 'the Lure brings it down to every 5th roll');
+  const sb = freshSave(); sb.run.bonusIn = 0; const rb = scoreAt(42, 2), bb = settleRoll(sb, rb, { dt: 1, rng: () => .9 });
+  ok(bb.salvage === salvageBase(rb.total, 2) * 2 && bb.hooks.bonus, 'settling a bonus sounding pays Salvage ×2');
+  // pity
+  const p = freshSave();
+  ok(pityLuck(p) === 0 && !pityForced(p), 'no pity on a fresh dive');
+  p.run.pity = 18; ok(pityLuck(p) === 0, 'roll 19 has no pity Luck');
+  p.run.pity = 19; ok(Math.abs(pityLuck(p) - .2) < 1e-9 && Math.abs(luckNow(p) - 1.2) < 1e-9, 'roll 20 adds 0.2 Luck');
+  p.run.pity = 33; ok(Math.abs(pityLuck(p) - 3) < 1e-9 && !pityForced(p), 'roll 34 adds 3 Luck');
+  p.run.pity = 34; ok(pityForced(p), 'roll 35 is forced');
+  let forcedOk = true;
+  for (const d of [1, 2, 3, 4, 6]) for (let seed = 1; seed <= 15; seed++) { const q = freshSave(); q.run.depth = d; q.run.pity = 34; const c = chooseNumber(q, d, seededDice(seed)); if (c.r.tier < P.pity.tier || !(c.forced || c.r.tier >= 4)) forcedOk = false; }
+  ok(forcedOk, 'a forced roll is Epic or better at every depth');
+  afterRoll(p, 2, { dt: 1, rng: () => .9 }); ok(p.run.pity === 34, 'a roll under Epic counts up (to the cap)');
+  const ph = afterRoll(p, 4, { dt: 1, rng: () => .9 }); ok(p.run.pity === 0 && ph.pityHit, 'an Epic+ resets pity');
+  // with pity, no gap passes 35 rolls: 3,000 rolls at depth 3
+  const g = freshSave(); g.run.depth = 3; const dice = seededDice(11); let gap = 0, maxGap = 0;
+  for (let i = 0; i < 3000; i++) { const c = chooseNumber(g, 3, dice); afterRoll(g, c.r.tier, { dt: 1, rng: dice.rng }); gap = c.r.tier >= 4 ? 0 : gap + 1; maxGap = Math.max(maxGap, gap); g.run.crates = 0; }
+  ok(maxGap < P.pity.hard, `pity: the longest wait for an Epic+ in 3,000 rolls is ${maxGap} (under ${P.pity.hard})`);
+  // Fever
+  const f = freshSave();
+  for (let i = 0; i < 40 && !f.run.fever; i++) afterRoll(f, 5, { dt: 1, rng: () => .9 });
+  ok(f.run.fever && f.run.heat >= P.fever.start, `Anomaly rolls heat up to Fever (heat ${f.run.heat.toFixed(2)})`);
+  ok(termsFor(f).some(t => t.src === 'Fever' && t.kind === 'mul' && t.v === 2), 'Fever multiplies MULT by 2');
+  const before = f.run.heat; afterRoll(f, 1, { dt: 1, rng: () => .9 });
+  ok(Math.abs(f.run.heat - (before - P.fever.burn)) < 1e-9, 'in Fever a Common roll adds no heat and burns some');
+  let end = null; for (let i = 0; i < 40 && !end; i++) end = afterRoll(f, 1, { dt: 1, rng: () => .9 }).fever;
+  ok(end === 'end' && !f.run.fever && f.run.heat === P.fever.after, 'Fever ends when heat burns down, and heat falls back');
+  const idle = freshSave(); idle.run.heat = .5; afterRoll(idle, 1, { dt: P.fever.grace + 10, rng: () => .9 });
+  ok(Math.abs(idle.run.heat - (.5 - P.fever.cool - P.fever.idle * 10 + P.fever.steps[1])) < 1e-9, 'heat cools for time past the grace between presses');
+  // flotsam and tonics
+  const c = freshSave();
+  ok(afterRoll(c, 1, { dt: 1, rng: () => .01 }).crate && c.run.crates === 1 && !afterRoll(c, 1, { dt: 1, rng: () => .5 }).crate, 'a crate drops with chance 1 in 25');
+  c.run.crates = P.flotsam.max; ok(!afterRoll(c, 1, { dt: 1, rng: () => .01 }).crate && c.run.crates === P.flotsam.max, 'crates wait up to a cap');
+  const seq = (xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
+  const w = P.flotsam.weights, tot = w.salvage + w.nodules + w.hold + w.tonic, at = (k: number) => (k + .5) / tot;
+  const o1 = freshSave(); o1.run.crates = 1; o1.run.depth = 3;
+  const x1 = openCrate(o1, seq([at(0), at(0), at(0)]))!;
+  ok(x1.kind === 'salvage' && x1.k === 3 && x1.amount === 80 && o1.run.salvage === 80 && o1.run.crates === 0, `three $ at depth 3 pay ${x1.amount} Salvage`);
+  ok(openCrate(o1, rng) === null, 'no crate, nothing to open');
+  const o2 = freshSave(); o2.run.crates = 1; const x2 = openCrate(o2, seq([at(w.salvage), at(w.salvage), at(0)]))!;
+  ok(x2.kind === 'nodules' && x2.k === 2 && o2.meta.nodules === P.flotsam.nodules[1], 'two N pay 3 Nodules');
+  const o3 = freshSave(); o3.run.crates = 1; o3.run.holds = holdCap(o3); const hi = w.salvage + w.nodules;
+  const x3 = openCrate(o3, seq([at(hi), at(hi), at(0)]))!;
+  ok(x3.kind === 'salvage' && o3.run.holds === holdCap(o3), 'a Hold past the cap pays Salvage instead');
+  const o4 = freshSave(); o4.run.crates = 1; const tn = tot - .5;
+  const x4 = openCrate(o4, seq([tn / tot, tn / tot, tn / tot, 0]))!;
+  ok(x4.kind === 'tonic' && x4.tonic === 'brine' && o4.run.tonics.brine === P.tonics.brine.rolls * 2 && Math.abs(luckNow(o4) - 2) < 1e-9, 'three T: Lucky Brine for 40 rolls, Luck +1');
+  const t = freshSave(); t.run.tonics = { brine: 1, tide: 2, magnet: 3 }; t.run.shop.winch = 0;
+  ok(speedOf(t) === 'turbo' && hookSalvage(t) === 2, 'Quick Tide plays at Turbo, the Magnet doubles Salvage');
+  const te = afterRoll(t, 1, { dt: 1, rng: () => .9 });
+  ok(te.ended.join() === 'brine' && t.run.tonics.tide === 1 && t.run.tonics.magnet === 2, 'tonics count down in rolls');
+  // near miss
+  ok(neighbours(123456, 6).length === 54 && neighbours(1000000, 6).length === 0 && neighbours(7, 1).length === 9 && neighbours(7, 3).every(x => x.pat.length === 3), 'neighbours: 54 at depth 6, none past 999,999, padded patterns');
+  const nm = nearMiss(12321 + 1, 5, () => true, new Set(scoreAt(12322, 5).paid.map(b => b.name)));
+  ok(!!nm && nm.pat.split('_').length === 2 && neighbours(12322, 5).some(x => x.n === nm.n) && scoreAt(nm.n, 5).paid.some(b => b.name === nm.name && b.ep === nm.ep && b.tier >= 2), `near miss on 12,322: ${nm?.name} (+${nm?.ep}) at ${nm?.pat}`);
+  ok(nearMiss(12322, 5, () => false, new Set()) === null, 'unlicensed badges are never near misses');
+}
 /* ---------- Roll timing for the bot ---------- */
 {
   const r = scoreAt(42, 3), o = { reels: 3, tier: r.tier, badges: r.paid.map(b => b.tier), outranked: r.outranked.length > 0, events: [], winch: 1 };
@@ -291,7 +361,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
   ok(JSON.stringify(loadDescent()) === JSON.stringify(freshSave()), 'no save: a fresh dive at depth 1, level 1');
   const s = freshSave();
-  Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0, clamp: 1 }, holds: 2, mulls: 1, lock: [0, 2], licences: ['Even', 'Odd', 'Single Digit', 'Pair', 'Palindrome', 'Flush'], bought: 3 });
+  Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0, clamp: 1, lure: 2 }, bonusIn: 4, pity: 12, heat: .4, fever: true, crates: 2, tonics: { brine: 3, tide: 0, magnet: 7 }, holds: 2, mulls: 1, lock: [0, 2], licences: ['Even', 'Odd', 'Single Digit', 'Pair', 'Palindrome', 'Flush'], bought: 3 });
   Object.assign(s.meta, { rolls: 321, life: 999, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1, x: 12000 }], pressure: 2, pressureEarned: 5 });
   s.opts.speed = 'fast';
   saveDescentNow(s);

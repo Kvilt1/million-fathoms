@@ -67,6 +67,9 @@ export const PRESS_GAP = 400;
 export const PICK_GAP = 4000;
 /** How long a Descent roll takes from press to the next press, for the pacing bot: spin, suspense, reveal,
     the outranked line, the climb into the level bar and each level-up moment, plus the press gap. */
+/** A flotsam crate's 3-reel slot: how long the first reel spins, and how much later each next one stops. */
+export const CRATE = { spin: 700, stagger: 380 };
+
 export function descentRollMs(o: { speed: DSpeed; reels: number; tier: number; badges: number[]; outranked: boolean; events: string[]; winch: number; fires?: number; picks?: number; mullWindows?: number; mullsUsed?: number }) {
   const sp = o.speed, reel = REELS[sp], R = dReveal(sp), T = DESCENT[sp];
   const commons = o.badges.filter(t => t === 0).length, spin = reel.spin + reel.stagger * Math.max(0, o.reels - 1);

@@ -10,7 +10,8 @@ import { sizeAt } from '../descent/score';
 import { speedsOf, fmtS } from '../descent/economy';
 import type { DSpeed } from '../game/timing';
 import { Row, Outranked, Ladder, Now, LevelBar, DepthLadder, Box, Logo, Clock, Hist } from './parts';
-import { DHud, XpLine } from './descent/Hud';
+import { DHud, XpLine, Near } from './descent/Hud';
+import { CrateModal, Drop } from './descent/Crate';
 import { Drawer } from './Drawer';
 import { Finish } from './Finish';
 import { PickModal } from './descent/Pick';
@@ -34,7 +35,7 @@ export function App() {
   return (
     <>
       <canvas id="scene" ref={scene} aria-hidden="true" />
-      <div className="app" id="app">
+      <div className="app" id="app" data-mode={V.mode}>
         <div className="top">
           <h1 className="brand" aria-label="Million Fathoms"><Logo /><span className="who" aria-hidden="true">lead@<b>fathom</b>:~$</span></h1>
           <div className="seg mode" role="group" aria-label="Mode" id="modeSwitch">
@@ -58,7 +59,7 @@ export function App() {
           <button className="icon-btn" id="btnSound" aria-pressed={S.opts.sound} aria-label="Sound" onClick={toggleSound}>[snd:{S.opts.sound ? 'on' : '--'}]</button>
         </div>
 
-        <section className="console" aria-label="Roll console">
+        <section className={'console' + (desc ? ' desc' : '')} aria-label="Roll console">
           <div className="machine">
             <Box title="/dev/lead0" right={`0..${desc ? sizeAt(V.reelDepth) - 1 : 1000000}`} />
             <div className="reels" id="reels" ref={reels} aria-hidden="true" data-lockable={desc || undefined} />
@@ -70,6 +71,7 @@ export function App() {
             <div className="ep" id="ep" />
             <div className="tierbar" id="tierbar" aria-hidden="true" />
             {desc && <XpLine />}
+            {desc && <Near />}
             {V.now ? <Now key={V.now.key} now={V.now} /> : <>
               <div key={V.stamp.hit} className={'stamp' + (V.stamp.mythic ? ' t6' : '') + (V.stamp.hit ? ' hit' : '')} id="stamp">{V.stamp.text}</div>
               <div className="meta" id="meta">
@@ -131,6 +133,8 @@ export function App() {
       <Drawer />
       <Finish />
       <PickModal />
+      <CrateModal />
+      <Drop />
     </>
   );
 }

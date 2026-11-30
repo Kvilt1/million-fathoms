@@ -15,6 +15,9 @@ import { settleRoll, multOf, termsFor, typicalXp, type Breakdown, type Term } fr
 import { fireText, MOD, type ModId } from './modules';
 import { takePick, rerollPick, fillOffers, buyModule, rerollOffers, buySlot, toggleSlot, slotsOf } from './picks';
 import { spendHold, toggleLock, lockPos, lockLen, reelOf, holdCap, mullCap } from './holds';
+import { isBonus, bonusEvery, luckNow, pityNext, openCrate, nearMiss, CRATE_GLYPH, TONIC_NAME, type CrateKind } from './hooks';
+import { TONIC_IDS, type TonicId } from './state';
+import { CRATE } from '../game/timing';
 import { PACING } from './pacing';
 import type { Stage } from '../game/controller';
 
@@ -37,17 +40,30 @@ export interface DHud {
   salvage: number; luck: number; mult: number; /** XP of a typical roll now */ per: number;
   nodules: number; /** picks waiting */ picks: number; /** slotted modules, and how many slots there are */ modules: ModId[]; slots: number;
   /** Hold charges, Mulligans, their caps, and reels locked for the next press */ holds: number; holdCap: number; mulls: number; mullCap: number; locked: number;
+  /** rolls to the next bonus sounding (0: the next press is one), and the pity count toward a guaranteed Epic+ */ bonusIn: number; pity: number; pityMax: number;
+  /** Fever heat and state, crates waiting, and active tonics with rolls left */ heat: number; fever: boolean; crates: number; tonics: { id: TonicId; name: string; left: number }[];
 }
+/** The flotsam crate's slot while it's open. */
+export interface CrateView { glyphs: string[]; stopped: number; text: string; kind: CrateKind; k: number; key: number }
 /** The last roll's XP line: paid EP × MULT = XP. */
 export interface XpLine { base: number; mult: number; xp: number }
 export function syncHud() {
   st.V.dh = {
     salvage: D.run.salvage, luck: luckOf(D), mult: multOf(termsFor(D)), per: typicalXp(D), nodules: D.meta.nodules, picks: D.run.picks.length, modules: [...D.run.modules], slots: slotsOf(D),
     holds: D.run.holds, holdCap: holdCap(D), mulls: D.run.mulls, mullCap: mullCap(D), locked: D.run.lock.length,
+    bonusIn: D.run.bonusIn, pity: Math.max(0, pityNext(D) - 1), pityMax: PACING.pity.hard, heat: D.run.heat, fever: D.run.fever, crates: D.run.crates,
+    tonics: TONIC_IDS.filter(id => D.run.tonics[id] > 0).map(id => ({ id, name: TONIC_NAME[id], left: D.run.tonics[id] })),
   };
+  st.V.dh.luck = luckNow(D);
+  document.documentElement.classList.toggle('fever', st.V.mode === 'descent' && D.run.fever);
 }
 function showLvl(p: Progress, snap: boolean) { st.V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p), snap }; }
-const ghostLine = (s: Sounding) => s.ghosts.length ? `sonar kept ${fmt(s.n)} over ${s.ghosts.map(g => fmt(g.n)).join(', ')}` : null;
+const ghostLine = (s: Sounding) => [s.forced ? 'pity: a guaranteed Epic' : '', s.ghosts.length ? `sonar kept ${fmt(s.n)} over ${s.ghosts.slice(0, 4).map(g => fmt(g.n)).join(', ')}${s.ghosts.length > 4 ? ` +${s.ghosts.length - 4}` : ''}` : ''].filter(Boolean).join(' · ') || null;
+/** 1 digit from Palindrome (+50,025): 12_221. Only for licensed Rare+ badges, and honest: the neighbour's true EP. */
+function nearLine(b: Breakdown) {
+  const m = nearMiss(b.r.n, b.r.d, nm => isLicensed(D, nm), new Set(b.r.paid.map(x => x.name)));
+  return m ? `1 digit from ${m.name} (+${fmt(m.ep)}): ${m.pat}` : null;
+}
 const musicSpeed = (s: DSpeed) => s === 'show' ? 'show' as const : 'fast' as const;
 const byEpDesc = (r: DResult) => r.paid.slice().sort((a, b) => b.ep - a.ep);
 
@@ -69,17 +85,20 @@ export async function play(force: number | null = null, { preview = false, depth
   const speed: RunSpeed = document.hidden ? 'instant' : speedOf(D);
   // A lock spends its Hold charge on this press: the locked digits stay and only the open reels roll.
   const held = force == null && !preview ? spendHold(D) : null;
+  const bonus = force == null && !preview && isBonus(D);
   if (held) Reel.setHeld(held.split('').map((c, i) => [reelOf(d, i), c !== '_'] as const).reduce<boolean[]>((m, [k, v]) => { m[k] = v; return m; }, []));
   else if (!preview) Reel.setHeld([]);
   let snd: Sounding = force != null ? { n: force, r: scoreAt(force, d), ghosts: [], luck: 1 } : chooseNumber(D, d, LIVE, held);
   V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip';
   st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
   V.haulTitle = preview ? 'Replay' : `Roll ${fmt(D.meta.rolls + 1)}`; V.haulCount = '';
-  V.stamp = { text: '', mythic: false, hit: 0 }; V.xpline = null; V.ghost = null;
+  V.stamp = { text: '', mythic: false, hit: 0 }; V.xpline = null; V.ghost = null; V.near = null;
   const top = d - 1;
   if (speed !== 'instant') {
-    V.haul = { rows: [], outranked: [] }; st.tweenEP(0, 0); V.meta = { text: held ? `Holding ${held.replace(/_/g, '?')}...` : 'Sounding...' }; syncHud(); st.emit();
+    V.haul = { rows: [], outranked: [] }; st.tweenEP(0, 0);
+    V.meta = { text: bonus ? 'Bonus sounding: Luck ×2, Salvage ×2...' : held ? `Holding ${held.replace(/_/g, '?')}...` : 'Sounding...' }; syncHud(); st.emit();
     Scene.sink(top, speed === 'show' ? 7 : 16);
+    if (bonus) Sound.sonar(.2, 4);
     if (speed === 'show') Sound.press();
     Sound.music?.cue({ type: 'press', speed: musicSpeed(speed) });
     snd = await spinIn(snd, d, speed, held, force == null && !preview);
@@ -206,6 +225,7 @@ async function finish(b: Breakdown, speed: RunSpeed, preview: boolean) {
   st.showFinal(r); st.celebrate(r, speed);
   G.lastResult = r;
   V.xpline = { base: b.base, mult: b.mult, xp: b.xp };
+  if (!preview && !instant) V.near = nearLine(b);
   if (!preview) { notify(b); saveD(); }
   st.emit();
   if (!preview) await climb(b, speed);
@@ -224,6 +244,11 @@ function notify(b: Breakdown) {
   else if (b.fresh.size >= 1) { st.toast((b.fresh.size === 1 ? `New badge: ${[...b.fresh][0]}` : `${b.fresh.size} new badges`) + nod); Sound.fresh(); }
   if (b.best) st.toast(`New best at depth ${r.d}: ${fmt(r.total)} EP`);
   b.doneSets.forEach(x => { st.toast(`Set complete: ${x.name}`); Sound.fanfareSet(); });
+  const h = b.hooks;
+  if (h.fever === 'start') { st.toast(`FEVER: MULT ×${PACING.fever.mult} while the heat holds`); Sound.stinger(4); }
+  if (h.fever === 'end') st.toast('Fever cooled');
+  if (h.crate) { st.toast('Flotsam! A crate drifted down: press C to open it'); st.V.drop = (st.V.drop || 0) + 1; Sound.blip(2); }
+  h.ended.forEach(id => st.toast(`${TONIC_NAME[id]} wore off`));
   for (const e of b.events) {
     if (e.type === 'digit') st.toast(`Reel ${e.depth} added: ${TIERS[e.depth - 1].zone}. +${opensAt(e.depth)} badges opened`);
     if (e.type === 'max') st.toast(`Level ${LEVELS}. Resurface is coming: trade this dive for Pressure and dive again faster`);
@@ -280,7 +305,7 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
 /* ---------- The resting console ---------- */
 export function rest() {
   const { V, Reel, Scene } = st;
-  V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; Reel.highlight(0, null);
+  V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; V.near = null; Reel.highlight(0, null);
   Reel.setCount(reelsAt(D.run.depth)); V.reelDepth = D.run.depth; st.refreshStats(); showLvl(D.run, true); syncHud();
   applyHeld();
   const last = D.meta.last;
@@ -336,6 +361,42 @@ export function lockReel(i: number) {
   }
   Sound.ui(); applyHeld(); syncHud(); saveD(); st.emit();
   return true;
+}
+
+/* ---------- Flotsam crates ---------- */
+let crateSeq = 0, crateTimers: number[] = [];
+/** Open a waiting crate: it pays at once, and its 3-reel slot lands one reel at a time. C or a click. */
+export function crate() {
+  const { V, G, Sound } = st;
+  if (V.crate) { if (V.crate.stopped >= 3) closeCrate(); return false; }
+  if (G.busy || V.pickOpen || V.finish || V.mode !== 'descent') return false;
+  if (V.drawer.open) st.closeDrawer();
+  const c = openCrate(D, LIVE.rng);
+  if (!c) { st.toast('No crates. Flotsam drifts down about one roll in 25'); st.emit(); return false; }
+  saveD(); Sound.ui();
+  const glyphs = c.reels.map(k => CRATE_GLYPH[k]);
+  V.crate = { glyphs, stopped: 0, text: c.text, kind: c.kind, k: c.k, key: ++crateSeq };
+  const fast = st.reduced ? 0 : 1;
+  crateTimers = [0, 1, 2].map(i => window.setTimeout(() => {
+    if (!V.crate) return;
+    V.crate = { ...V.crate, stopped: i + 1 }; Sound.blip(i);
+    if (i === 2) { (c.k === 3 ? Sound.fresh : Sound.ui)(); syncHud(); }
+    st.emit();
+  }, fast * (CRATE.spin + i * CRATE.stagger) + i * 60));
+  syncHud(); st.emit();
+  return true;
+}
+export function closeCrate() {
+  crateTimers.forEach(clearTimeout); crateTimers = [];
+  st.V.crate = null; syncHud(); st.emit();
+}
+/** Keys while the crate is open: any of Space, Enter, Esc or C lands it at once, then closes it. */
+export function crateKey(e: KeyboardEvent) {
+  const V = st.V;
+  if (!V.crate || ![' ', 'Enter', 'Escape', 'c', 'C'].includes(e.key)) return;
+  e.preventDefault();
+  if (V.crate.stopped < 3) { crateTimers.forEach(clearTimeout); V.crate = { ...V.crate, stopped: 3 }; syncHud(); st.emit(); }
+  else closeCrate();
 }
 
 /* ---------- Picks and the Rig ---------- */
@@ -411,7 +472,14 @@ export function jump(level: number, into = 0) {
   st.emit();
 }
 /** Dev and tests: hand out currencies and upgrades. */
-export function give(o: { salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number }) {
+export function give(o: { salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number; bonusIn?: number; pity?: number; heat?: number; fever?: boolean; crates?: number; tonics?: Partial<Record<TonicId, number>> }) {
+  // hook counters set exact values (for tests)
+  if (o.bonusIn != null) D.run.bonusIn = Math.max(0, Math.min(bonusEvery(D) - 1, o.bonusIn));
+  if (o.pity != null) D.run.pity = Math.max(0, Math.min(PACING.pity.hard - 1, o.pity));
+  if (o.heat != null) D.run.heat = o.heat;
+  if (o.fever != null) D.run.fever = o.fever;
+  if (o.crates != null) D.run.crates = Math.min(PACING.flotsam.max, o.crates);
+  if (o.tonics) Object.assign(D.run.tonics, o.tonics);
   if (o.salvage) D.run.salvage += o.salvage;
   // holds and mulls set the count (for tests), within the caps
   if (o.holds != null) D.run.holds = Math.max(0, Math.min(holdCap(D), o.holds));

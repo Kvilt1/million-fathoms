@@ -71,6 +71,11 @@ export function parseDescent(raw: string | null): DSave {
     r.holds = Math.min(P.holds.base + r.shop.clamp, Math.floor(r.holds)); r.mulls = Math.min(P.mulligans.cap, Math.floor(r.mulls));
     const L = r.depth < 6 ? r.depth : 6;
     r.lock = [...new Set((Array.isArray(r.lock) ? r.lock : []).filter((v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < L))].sort((a, b) => a - b);
+    // per-roll hooks: counters in range
+    const every = P.bonus.every - P.shop.lure.per * r.shop.lure;
+    r.bonusIn = Math.min(every - 1, Math.floor(r.bonusIn)); r.pity = Math.min(P.pity.hard - 1, Math.floor(r.pity));
+    r.heat = Math.min(1, r.heat); r.fever = r.fever === true; r.crates = Math.min(P.flotsam.max, Math.floor(r.crates));
+    for (const k of Object.keys(r.tonics) as (keyof typeof r.tonics)[]) r.tonics[k] = Math.floor(r.tonics[k]);
     m.log = m.log.filter(isLog).slice(0, 300).map(l => ({ ...l, x: typeof l.x === 'number' ? l.x : l.t }));
     m.best = Object.fromEntries(Object.entries(m.best).filter(([k, b]) => /^[1-6]$/.test(k) && isBest(b)));
     m.badges = Object.fromEntries(Object.entries(m.badges).filter(([, v]) => typeof v === 'number' && v > 0));

@@ -3,9 +3,27 @@
 import { fmt } from '../../game/score';
 import { useGame, openDrawer } from '../../game/controller';
 import { fmtS } from '../../descent/economy';
-import { openPick, mulligan, keep } from '../../descent/flow';
+import { openPick, mulligan, keep, crate } from '../../descent/flow';
 import { MOD } from '../../descent/modules';
 import { PACING } from '../../descent/pacing';
+
+/** [####......] for a value out of a maximum. */
+const meter = (v: number, max: number, n = 8) => { const f = Math.max(0, Math.min(n, Math.round(v / max * n))); return '[' + '#'.repeat(f) + '.'.repeat(n - f) + ']'; };
+
+/** bonus in 3 · pity [####......] · heat [###.......] · crate [c] · tonics: the per-roll hooks under Roll. */
+export function Hooks() {
+  const { V } = useGame();
+  const h = V.dh, F = PACING.fever;
+  return (
+    <div className="hooks" id="dHooks">
+      <span className={'chip' + (h.bonusIn === 0 ? ' gold' : '')} id="hBonus">{h.bonusIn === 0 ? 'BONUS next' : `bonus in ${h.bonusIn}`}</span>
+      <span className={'chip' + (h.pity >= PACING.pity.soft - 1 ? ' warm' : '')} id="hPity" title={`Rolls since an Epic or better. From ${PACING.pity.soft}, +Luck every roll; roll ${h.pityMax} is a guaranteed Epic+`}>pity <b>{meter(h.pity, h.pityMax - 1)}</b></span>
+      <span className={'chip' + (h.fever ? ' fever' : '')} id="hHeat">{h.fever ? <>FEVER ×{F.mult} <b>{meter(h.heat - F.end, F.start - F.end)}</b></> : <>heat <b>{meter(h.heat, F.start)}</b></>}</span>
+      {h.crates > 0 && <button className="chip crate" id="hCrate" onClick={() => crate()}>crate{h.crates > 1 ? ` x${h.crates}` : ''} [c]</button>}
+      {h.tonics.map(t => <span key={t.id} className="chip tonic" data-tonic={t.id}>{t.name} <b>{t.left}</b></span>)}
+    </div>
+  );
+}
 
 /** salvage 42 · nodules 7 · luck 1.3 · mult ×1.40, the rig's modules, and Sonar's rejected numbers. */
 export function DHud() {
@@ -13,6 +31,7 @@ export function DHud() {
   const h = V.dh, f = V.fire;
   return (
     <div className="dhud" id="dHud">
+      <Hooks />
       <span className="chip" id="hSalv"><b>{fmtS(h.salvage)}</b> salvage</span>
       <span className="chip" id="hNod"><b>{fmt(h.nodules)}</b> nodules</span>
       <span className="chip" id="hLuck">luck <b>{h.luck.toFixed(1)}</b></span>
@@ -36,6 +55,12 @@ export function DHud() {
       {V.ghost && <span className="ghost" id="ghost">{V.ghost}</span>}
     </div>
   );
+}
+
+/** 1 digit from Palindrome (+50,025): 12_221, under the XP line. */
+export function Near() {
+  const { V } = useGame();
+  return V.near ? <div className="near" id="near">{V.near}</div> : null;
 }
 
 /** paid 3,214 EP × 3.40 = 10,928 XP: what the last roll put into the level bar. At MULT 10 it catches fire. */

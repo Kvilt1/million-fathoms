@@ -1,30 +1,32 @@
 /* The pacing bot: plays Descent through the real rules (sounding, settle, the shop) with a seeded
    generator and a simple policy, and times every roll with the real reveal timings. It takes the first
    card of every pick, buys whatever is cheapest (an upgrade or the licence for the steadiest unlicensed
-   badge) while it can afford it, spends Nodules on modules for free slots and then on slots, and always
-   plays at the fastest unlocked speed. Pure, so it runs in tests, in
+   badge) while it can afford it, spends Nodules on modules for free slots and then on slots, opens every
+   flotsam crate, and always plays at the fastest unlocked speed. Pure, so it runs in tests, in
    `npm run sim:descent` and in the dev Level table. */
 import { LEVELS } from './levels';
 import { reelsAt } from './score';
 import { freshSave, type DSave } from './state';
-import { buyShop, shopCost, licenceCost, buyLicence, steadiestUnlicensed, speedOf, winchFactor } from './economy';
+import { buyShop, shopCost, licenceCost, buyLicence, steadiestUnlicensed, speedOf, speedsOf, winchFactor } from './economy';
 import { SHOP_IDS } from './state';
 import { chooseNumber, seededDice } from './sounding';
 import { settleRoll } from './settle';
 import { takePick, fillOffers, buyModule, buySlot, modCost, slotCost, slotsOf, rigOpen } from './picks';
 import { descentRollMs } from '../game/timing';
+import { openCrate } from './hooks';
 
 export interface BotRun {
   /** minutes into play when each milestone was first reached */ at: Record<string, number>;
   /** minutes when each level was reached (index = level; level 1 is 0) */ levelAt: (number | null)[];
   rolls: number; minutes: number; save: DSave;
+  /** share of rolls played in Fever, crates opened, longest wait for an Epic+ */ fever: number; crates: number; maxGap: number;
 }
 export interface BotOpts { seed: number; /** stop after this much play */ minutes: number; /** or on reaching this level */ untilLevel?: number }
 
 export function runBot(o: BotOpts): BotRun {
   const s = freshSave(), dice = seededDice(o.seed), at: Record<string, number> = {};
   const levelAt: (number | null)[] = new Array(LEVELS + 1).fill(null); levelAt[1] = 0;
-  let ms = 0, dt = 0;
+  let ms = 0, dt = 0, fever = 0, crates = 0, gap = 0, maxGap = 0;
   const mark = (k: string) => { if (at[k] === undefined) at[k] = ms / 60000; };
   s.opts.speed = 'turbo';
   while (ms < o.minutes * 60000) {
@@ -35,6 +37,7 @@ export function runBot(o: BotOpts): BotRun {
       if (lc <= sc) { buyLicence(s, lic!); mark('first licence'); } else { buyShop(s, id); mark('first upgrade'); }
     }
     while (s.run.picks.length) { const c = takePick(s, 0); if (c?.t === 'module') mark('first module'); }
+    while (openCrate(s, dice.rng)) crates++;
     fillOffers(s, dice.rng);
     for (; rigOpen(s);) {
       const free = s.run.modules.length < slotsOf(s), id = s.run.offers.slice().sort((a, b) => modCost(a) - modCost(b))[0];
@@ -42,13 +45,16 @@ export function runBot(o: BotOpts): BotRun {
       if (!free && s.meta.nodules >= slotCost(s)) { buySlot(s); mark(`slot ${slotsOf(s)}`); continue; }
       break;
     }
-    const speed = speedOf(s);
-    if (speed !== 'show') mark(speed === 'fast' ? 'Fast' : 'Turbo');
+    const speed = speedOf(s), won = speedsOf(s);
+    if (won.includes('fast')) mark('Fast');
+    if (won.includes('turbo')) mark('Turbo');
     // A Mulligan throws back anything Common or Uncommon while one is held.
     const wf = winchFactor(s);
     let snd = chooseNumber(s, s.run.depth, dice), windows = 0, used = 0;
     while (s.run.mulls > 0) { windows++; if (snd.r.tier > 1) break; s.run.mulls--; used++; snd = chooseNumber(s, s.run.depth, dice); }
+    if (s.run.fever) { fever++; mark('first Fever'); }
     const b = settleRoll(s, snd.r, { dt, rng: dice.rng });
+    gap = snd.r.tier >= 4 ? 0 : gap + 1; maxGap = Math.max(maxGap, gap);
     const rollMs = descentRollMs({ speed, reels: reelsAt(snd.r.d), tier: snd.r.tier, badges: snd.r.paid.map(x => b.lic.has(x.name) ? x.tier : 0), outranked: snd.r.outranked.length > 0, events: b.events.map(e => e.type), winch: wf, fires: b.fires.length, picks: b.picks, mullWindows: windows, mullsUsed: used });
     ms += rollMs; dt = rollMs / 1000;
     for (const e of b.events) {
@@ -59,7 +65,7 @@ export function runBot(o: BotOpts): BotRun {
     if (o.untilLevel && s.run.level >= o.untilLevel) break;
   }
   if (!at['Fast']) delete at['Fast'];
-  return { at, levelAt, rolls: s.run.rolls, minutes: ms / 60000, save: s };
+  return { at, levelAt, rolls: s.run.rolls, minutes: ms / 60000, save: s, fever: fever / Math.max(1, s.run.rolls), crates, maxGap };
 }
 
 const median = (v: number[]) => { const a = v.slice().sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null; };
@@ -69,6 +75,6 @@ export function botReport(seeds: number[], minutes: number) {
   const keys = [...new Set(runs.flatMap(r => Object.keys(r.at)))].sort((a, b) => (median(runs.map(r => r.at[a]).filter(v => v !== undefined)) ?? 0) - (median(runs.map(r => r.at[b]).filter(v => v !== undefined)) ?? 0));
   const milestones = keys.map(k => { const v = runs.map(r => r.at[k]).filter(x => x !== undefined); return { k, min: median(v)!, got: v.length }; });
   const levels = Array.from({ length: LEVELS + 1 }, (_, l) => { const v = runs.map(r => r.levelAt[l]).filter((x): x is number => x !== null); return { min: median(v), got: v.length }; });
-  return { runs: runs.length, minutes, milestones, levels, rolls: median(runs.map(r => r.rolls))! };
+  return { runs: runs.length, minutes, milestones, levels, rolls: median(runs.map(r => r.rolls))!, fever: median(runs.map(r => r.fever))!, crates: median(runs.map(r => r.crates))!, maxGap: Math.max(...runs.map(r => r.maxGap)) };
 }
 export const fmtMin = (m: number | null) => m === null ? '-' : m < 1 ? `${Math.round(m * 60)} s` : m < 120 ? `${m.toFixed(1)} min` : `${(m / 60).toFixed(1)} h`;

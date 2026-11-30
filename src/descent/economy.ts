@@ -18,6 +18,7 @@ export const SHOP: ShopItem[] = [
   { id: 'nets', name: 'Salvage Nets', what: '+10% Salvage a level', now: l => `+${Math.round(l * P.shop.nets.per * 100)}% Salvage` },
   { id: 'winch', name: 'Winch', what: `Reveal 10% faster a level. Level ${P.winch.fastAt} unlocks Fast, level ${P.winch.turboAt} Turbo`, now: l => l ? `reveal ×${winchFactorAt(l).toFixed(2)}` : 'full-length reveal' },
   { id: 'sonar', name: 'Sonar', what: '+0.1 Luck a level: sound more numbers and keep the best', now: l => `Luck ${(P.luck.base + l * P.shop.sonar.per).toFixed(1)}` },
+  { id: 'lure', name: 'Lure', what: `Bonus soundings come one roll sooner a level: every ${P.bonus.every}th roll down to every ${P.bonus.every - P.shop.lure.max * P.shop.lure.per}th`, now: l => `bonus every ${P.bonus.every - l * P.shop.lure.per} rolls` },
   { id: 'clamp', name: 'Clamp', what: `Each level stores one more Hold charge, up to ${P.holds.base + P.shop.clamp.max}`, now: l => `${P.holds.base + l} Hold charge${P.holds.base + l === 1 ? '' : 's'} stored` },
 ];
 export const SHOP_BY_ID = Object.fromEntries(SHOP.map(i => [i.id, i])) as Record<ShopId, ShopItem>;
@@ -68,6 +69,7 @@ export function speedsOf(s: DSave): DSpeed[] {
 }
 /** The chosen speed if it's unlocked, else the fastest unlocked one below it. */
 export function speedOf(s: DSave): DSpeed {
+  if (s.run.tonics.tide > 0) return 'turbo';
   const ok = speedsOf(s), order: DSpeed[] = ['show', 'fast', 'turbo'];
   for (let i = order.indexOf(s.opts.speed); i >= 0; i--) if (ok.includes(order[i])) return order[i];
   return 'show';

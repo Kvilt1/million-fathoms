@@ -218,7 +218,7 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.click('[data-buy=ballast]'); await dp.waitForTimeout(80);
   const w1 = await dp.evaluate(() => ({ lvl: MF.descent.state.run.shop.ballast, salv: MF.descent.state.run.salvage, mult: document.getElementById('hMult').textContent }));
   await dp.screenshot({ path: `${OUT}/d1b-winch.png` });
-  expect(w0.items === 5 && w1.lvl === 1 && w1.salv === w0.salv - 15 && w1.mult === 'mult ×1.10', `Winch Room: Ballast Tanks costs 15 Salvage and lifts MULT (${w1.mult})`);
+  expect(w0.items === 6 && w1.lvl === 1 && w1.salv === w0.salv - 15 && w1.mult === 'mult ×1.10', `Winch Room: Ballast Tanks costs 15 Salvage and lifts MULT (${w1.mult})`);
   await dp.keyboard.press('Escape');
   // licences: an unlicensed badge pays no XP until it's licensed in the codex
   await dp.click('[data-open=codex]'); await dp.waitForTimeout(250);
@@ -343,7 +343,7 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.keyboard.press('Space'); await settle(dp);
   const m1 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, rolls: MF.descent.state.meta.rolls, gone: !document.getElementById('mull') }));
   expect(/\[g\] mulligan \(2\)/.test(m0.text) && m0.chip === 'mulligans 2/3' && m0.rolls === r0 + 1 && m1.mulls === 2 && m1.rolls === r0 + 2 && m1.gone, `the Mulligan window opens before the roll is paid, and Space keeps the number ("${m0.chip}")`);
-  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); MF.descent.give({ mulls: 2 }); });
   await dp.keyboard.press('Space');
   await dp.waitForSelector('#mull', { timeout: 10000 });
   const g0 = await dp.evaluate(() => MF.descent.state.meta.rolls);
@@ -351,8 +351,37 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.waitForSelector('#mull', { timeout: 10000 });
   const g1 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, rolls: MF.descent.state.meta.rolls }));
   await dp.keyboard.press('g'); await settle(dp);
-  const g2 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, rolls: MF.descent.state.meta.rolls, chip: !!document.getElementById('hMull') }));
-  expect(g0 === r0 + 2 && g1.mulls === 1 && g1.rolls === g0 && g2.mulls === 0 && g2.rolls === g0 + 1 && !g2.chip, 'G throws the number back unpaid and sounds again, until the Mulligans run out');
+  const g2 = await dp.evaluate(() => ({ mulls: MF.descent.state.run.mulls, rolls: MF.descent.state.meta.rolls, chip: !!document.getElementById('hMull'), ups: MF.descent.last.picks }));
+  expect(g0 === r0 + 2 && g1.mulls === 1 && g1.rolls === g0 && g2.mulls === Math.min(3, g2.ups) && g2.rolls === g0 + 1 && g2.chip === g2.ups > 0, `G throws the number back unpaid and sounds again, until the Mulligans run out (${JSON.stringify({ r0, g0, g1, g2 })})`);
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
+  // per-roll hooks: the row under Roll, a bonus sounding, a flotsam crate, Fever and the near-miss line
+  const hk0 = await dp.evaluate(() => ({ bonus: document.getElementById('hBonus').textContent, pity: document.getElementById('hPity').textContent, heat: document.getElementById('hHeat').textContent }));
+  expect(/^bonus in \d$/.test(hk0.bonus) && /^pity \[[#.]{8}\]$/.test(hk0.pity) && /^heat \[[#.]{8}\]$/.test(hk0.heat), `hooks row: "${hk0.bonus}", "${hk0.pity}", "${hk0.heat}"`);
+  await dp.evaluate(() => MF.descent.give({ bonusIn: 0, mulls: 0 }));
+  const bn = await dp.evaluate(() => document.getElementById('hBonus').textContent);
+  await dp.keyboard.press('Space'); await settle(dp);
+  const bn1 = await dp.evaluate(() => ({ bonus: MF.descent.last.hooks.bonus, chip: document.getElementById('hBonus').textContent }));
+  expect(bn === 'BONUS next' && bn1.bonus && /^bonus in \d$/.test(bn1.chip), `a bonus sounding: "${bn}" then "${bn1.chip}"`);
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); MF.descent.give({ crates: 1 }); });
+  await dp.waitForTimeout(100);
+  const cr0 = await dp.evaluate(() => ({ chip: document.getElementById('hCrate')?.textContent, salv: MF.descent.state.run.salvage, nod: MF.descent.state.meta.nodules }));
+  await dp.keyboard.press('c');
+  await dp.waitForSelector('#crate:not([hidden])', { timeout: 3000 });
+  await dp.waitForFunction(() => document.getElementById('cPrize').textContent !== 'Spinning...', null, { timeout: 5000 });
+  await dp.screenshot({ path: `${OUT}/d4f-crate.png` });
+  const cr1 = await dp.evaluate(() => ({ prize: document.getElementById('cPrize').textContent, glyphs: [...document.querySelectorAll('.cslot .cr')].map(e => e.textContent).join(''), crates: MF.descent.state.run.crates }));
+  await dp.keyboard.press('Space'); await dp.waitForTimeout(100);
+  const cr2 = await dp.evaluate(() => ({ open: !document.getElementById('crate').hidden, chip: !!document.getElementById('hCrate') }));
+  expect(cr0.chip === 'crate [c]' && /^[$NHT]{3}$/.test(cr1.glyphs) && /^(\+\d+ (Salvage|Nodules?|Hold charges?)|.+: .+ for \d+ rolls)$/.test(cr1.prize) && cr1.crates === 0 && !cr2.open && !cr2.chip, `C opens the crate: ${cr1.glyphs} pays "${cr1.prize}", Space closes it`);
+  await dp.evaluate(() => MF.descent.give({ fever: true, heat: .6 }));
+  const fv = await dp.evaluate(() => ({ cls: document.documentElement.classList.contains('fever'), chip: document.getElementById('hHeat').textContent, mult: document.getElementById('hMult').textContent }));
+  await dp.screenshot({ path: `${OUT}/d4g-fever.png` });
+  await dp.evaluate(() => MF.descent.give({ fever: false, heat: 0 }));
+  const fv2 = await dp.evaluate(() => document.documentElement.classList.contains('fever'));
+  expect(fv.cls && /^FEVER ×2 \[[#.]{8}\]$/.test(fv.chip) && !fv2, `Fever tints the scene and shows "${fv.chip}" (${fv.mult})`);
+  await dp.evaluate(() => { MF.descent.give({ licences: 'all' }); MF.play(42); }); await settle(dp);
+  const nr = await dp.evaluate(() => document.getElementById('near')?.textContent);
+  expect(/^1 digit from .+ \(\+[\d,]+\): (\d_|_\d)$/.test(nr || ''), `near miss: "${nr}"`);
   await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); });
   await dp.evaluate(() => MF.descent.jump(6)); await dp.waitForTimeout(100);
   // progress survives a reload, in Descent mode
@@ -398,6 +427,18 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dm.screenshot({ path: `${OUT}/d6-phone.png` });
   const dfit = await dm.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, machine: document.querySelector('.machine').getBoundingClientRect().right, dock: document.querySelector('.dock').getBoundingClientRect().bottom, h: innerHeight, reels: document.querySelectorAll('.reel').length }));
   expect(dfit.sw <= dfit.cw && dfit.machine <= dfit.cw && dfit.dock <= dfit.h && dfit.reels === 7, 'phone: Descent at depth 6 (six reels plus carry) fits the screen');
+  // with the HUD full, the console keeps its height and the page scrolls under a pinned dock: nothing overlaps
+  await dm.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); MF.descent.give({ modules: ['prime', 'luckyCharm', 'mirror'], holds: 1, mulls: 2, crates: 2, tonics: { brine: 12, magnet: 5 }, pity: 22, heat: .5 }); });
+  await dm.waitForTimeout(150);
+  const stack = await dm.evaluate(() => {
+    const r = s => document.querySelector(s).getBoundingClientRect(), a = document.getElementById('app');
+    const order = ['.machine', '.lvl', '.readout', '.controls', '.dhud', '.haul'].map(r);
+    const ok = order.every((b, i) => i === 0 || b.top >= order[i - 1].bottom - 1);
+    a.scrollTo(0, 99999);
+    return { ok, scrolls: a.scrollHeight > a.clientHeight, dockPinned: Math.abs(r('.dock').bottom - a.getBoundingClientRect().bottom) < 16, readoutFits: document.querySelector('.readout').scrollHeight <= r('.readout').height + 1 };
+  });
+  await dm.screenshot({ path: `${OUT}/d6b-phone-hud.png` });
+  expect(stack.ok && stack.readoutFits && stack.dockPinned, `phone: with a full HUD the console stacks without overlap and the dock stays pinned (${JSON.stringify(stack)})`);
   console.log('errors', errors.slice(0, 6), 'external requests', external);
   expect(!errors.length, 'no page errors');
   expect(!external.length, 'no network requests');

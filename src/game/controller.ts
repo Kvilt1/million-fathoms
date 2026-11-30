@@ -18,7 +18,7 @@ import { scoreAt, FLOORS, type DResult } from '../descent/score';
 import { TABLE } from '../descent/levels';
 import { loadMode, saveMode, type Mode } from '../descent/save';
 import * as Flow from '../descent/flow';
-import { D, initFlow, type DHud, type XpLine } from '../descent/flow';
+import { D, initFlow, type DHud, type XpLine, type CrateView } from '../descent/flow';
 import type { Reels as ReelsT } from '../engine/reels';
 import type { Sound as SoundT } from '../engine/sound';
 
@@ -49,6 +49,7 @@ export interface View {
   mode: Mode; lvl: LevelView; gain: { key: number; xp: number } | null;
   /** Descent: the HUD's shown values, the last roll's XP line, and Sonar's rejected numbers */ dh: DHud; xpline: XpLine | null; ghost: string | null;
   /** Descent: the module firing right now, whether the level-up pick is open, and the Mulligan window */ fire: { id: string; text: string; key: number } | null; pickOpen: boolean; mull: { left: number; key: number } | null;
+  /** Descent: the near-miss line, the open flotsam crate, and a counter that drops a new crate down the scene */ near: string | null; crate: CrateView | null; drop: number;
   /** Descent: the depth the reels are showing, which a replay of an older roll can change */ reelDepth: number;
   haulTitle: string; haulCount: string;
   haul: null | { rows: HaulRow[]; outranked: Badge[] };
@@ -61,7 +62,7 @@ export interface View {
 }
 export const V: View = {
   mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
-  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0 }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null,
+  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0, bonusIn: 9, pity: 0, pityMax: 35, heat: 0, fever: false, crates: 0, tonics: [] }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null, near: null, crate: null, drop: 0,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',
@@ -293,7 +294,7 @@ function flashText(text: string, color: string, big = false) {
 function flashZone(t: number) { flashText(TIERS[t].zone, TIERS[t].color); }
 export function rollNext() {
   if (G.busy) { if (V.mull) { Flow.keep(); return; } if (!G.skip) Sound.music?.cue({ type: 'skip' }); G.skip = true; if (G.wake) G.wake(); return; }
-  if (V.finish || V.drawer.open || V.pickOpen) return;
+  if (V.finish || V.drawer.open || V.pickOpen || V.crate) return;
   if (V.mode === 'descent') Flow.play(); else play(randomRoll());
 }
 
@@ -320,7 +321,7 @@ function rest() {
 }
 export function setMode(m: Mode) {
   if (G.busy || V.finish || V.mode === m) return;
-  V.mode = m; saveMode(m); rest(); emit();
+  V.mode = m; saveMode(m); if (m === 'classic') document.documentElement.classList.remove('fever'); rest(); emit();
 }
 /* ---------- Drawer and settings ---------- */
 export function openDrawer(tab: Tab) { V.drawer = { ...V.drawer, open: true, tab }; Sound.ui(); Sound.music?.cue({ type: 'drawer', open: true }); emit(); }
@@ -355,6 +356,7 @@ function onKeyDown(e: KeyboardEvent) {
   if (target.matches('input, select, textarea')) { if (e.key === 'Escape') { target.blur(); if (V.drawer.open) closeDrawer(); } return; }
   const open = V.drawer.open, fin = !!V.finish;
   if (V.pickOpen && !open && !fin) { Flow.pickKey(e); return; }
+  if (V.crate && !open && !fin) { Flow.crateKey(e); return; }
   if (e.key === 'Escape') { if (open) closeDrawer(); else if (fin) document.getElementById('fClose')?.click(); return; }
   if (open || fin) return;
   if (e.key === ' ' || e.key === 'Enter') {
@@ -363,6 +365,7 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.key === 'm' || e.key === 'M') { $('btnSound').click(); }
   else if ((e.key === 'p' || e.key === 'P') && V.mode === 'descent') { Flow.openPick(); }
   else if ((e.key === 'g' || e.key === 'G') && V.mode === 'descent') { Flow.mulligan(); }
+  else if ((e.key === 'c' || e.key === 'C') && V.mode === 'descent') { Flow.crate(); }
   else if (e.shiftKey && /^Digit[1-7]$/.test(e.code) && V.mode === 'descent') { Flow.lockReel(+e.code.slice(5) - 1); }
   else if (!e.metaKey && !e.ctrlKey && !e.altKey && (Object.keys(HOTKEY) as Tab[]).some(k => HOTKEY[k] === e.key.toUpperCase() && tabsFor(V.mode).includes(k) && (openDrawer(k), true))) { /* opened */ }
   else if (e.key >= '1' && e.key <= (V.mode === 'descent' ? '3' : '2')) { setSpeed((['show', 'fast', 'turbo'] as const)[+e.key - 1]); }
@@ -401,6 +404,7 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
       scoreAt, setMode, jump: Flow.jump, give: Flow.give, licence: Flow.licence, buy: Flow.buy, levels: TABLE,
       choose: Flow.choose, openPick: Flow.openPick, rigBuy: Flow.rigBuy, rigSlot: Flow.rigSlot, rigToggle: Flow.rigToggle,
       lock: Flow.lockReel, mulligan: Flow.mulligan, keep: Flow.keep, get mull() { return V.mull; },
+      crate: Flow.crate, get near() { return V.near; },
       get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; }, get last() { return Flow.last; },
     },
   } });

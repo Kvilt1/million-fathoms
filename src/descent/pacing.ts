@@ -1,6 +1,8 @@
 /* Every Descent pacing number lives here. Tune freely: levels.ts builds the level table from this, the
    economy, settle and sounding modules read it, and the pacing bot (npm run sim:descent, or the dev Level
    table with #dev) plays the real rules against it and reports minutes to each milestone. */
+import { HEAT } from '../engine/music/score';
+
 export const PACING = {
   /** Levels per depth. The last level-up at a depth adds the next reel. */
   levelsPerDepth: 5,
@@ -28,6 +30,7 @@ export const PACING = {
     winch: { base: 25, growth: 1.5, max: 10, per: 0.9 },       // reveal ×0.9 per level; Fast at 5, Turbo at 10
     sonar: { base: 50, growth: 1.6, max: 999, per: 0.1 },      // +0.1 Luck
     clamp: { base: 100, growth: 2, max: 4, per: 1 },           // +1 Hold charge stored
+    lure: { base: 40, growth: 1.4, max: 5, per: 1 },           // bonus sounding one roll sooner
   },
   winch: { fastAt: 5, turboAt: 10 },
 
@@ -67,4 +70,27 @@ export const PACING = {
 
   /** MULT at which the XP line catches fire. */
   fireAt: 10,
+
+  /** Bonus soundings: every `every`th roll (one sooner per Lure level) has Luck × `luck` and pays Salvage × `salvage`. */
+  bonus: { every: 10, luck: 2, salvage: 2 },
+  /** Pity: rolls since the last roll of tier `tier` (Epic) or better. From roll `soft` on, Luck +`step` a roll;
+      roll `hard` re-samples (up to `tries` times) until it's Epic or better. Epic+ is the top 10% at every depth. */
+  pity: { tier: 4, soft: 20, step: 0.2, hard: 35, tries: 500 },
+  /** Fever, from the soundtrack's heat numbers: every roll adds its tier's heat step and cools by `cool`;
+      past the music's L3 drop plus its hysteresis band (`start`) Fever starts: MULT × `mult`. In Fever heat
+      burns `burn` a roll and only rolls of tier `hot` (Rare) or better add theirs; under `end` it ends and
+      heat falls back to `after`. Time between presses past `grace` seconds cools `idle` a second, so
+      rolling steadily keeps it alive. Cooling is per roll, not per second, so Turbo can't hold it forever. */
+  fever: { steps: HEAT.result, start: HEAT.levels[2] + HEAT.hyst, end: 0.35, cool: 0.08, burn: 0.10, hot: 3, after: 0.2, grace: 6, idle: 0.01, mult: 2 },
+  /** Flotsam: a roll drops a crate with chance `chance`, up to `max` waiting. Its 3-reel slot lands on
+      Salvage, Nodules, a Hold or a tonic (by `weights`); 1, 2 or 3 of a kind pay index 0, 1 or 2. Salvage
+      grows by `perDepth` a reel past the first; a Hold past the cap pays Salvage instead. */
+  flotsam: {
+    chance: 1 / 25, max: 3, weights: { salvage: 4, nodules: 3, hold: 2, tonic: 3 },
+    salvage: [4, 12, 40], perDepth: 0.5, nodules: [1, 3, 8], holds: [1, 1, 2], tonicLen: [1, 1.5, 2],
+  },
+  /** Tonics, counted in rolls, never minutes. */
+  tonics: { brine: { rolls: 20, luck: 1 }, tide: { rolls: 50 }, magnet: { rolls: 30, salvage: 2 } },
+  /** Near miss: the best licensed badge of this rarity or rarer (2 = Rare) one digit away. */
+  near: { tier: 2 },
 };
