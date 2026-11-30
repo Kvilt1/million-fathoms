@@ -8,7 +8,9 @@ import { REELS, TENSE, DESCENT, dHold, dCount, dReveal, type DSpeed, type RunSpe
 import { scoreAt, tierAt, rollAt, reelsAt, sizeAt, opensAt, type DResult } from './score';
 import { TABLE, LEVELS, bar, maxed, leadU, type LevelEvent, type Progress } from './levels';
 import { loadDescent, saveDescent, saveDescentNow, migrated } from './save';
-import { freshSave, type DSave, type ShopId } from './state';
+import { freshSave, hullHas, diveAt, type DSave, type ShopId, type HullId } from './state';
+import { resurface as resurfaceD, resurfaceGain, buyHull, NODE, hullCost } from './prestige';
+import { away, autoEvery, type Logbook } from './offline';
 import { buyShop, buyLicence, grantLicence, licenceCost, isLicensed, speedOf, speedsOf, winchFactor, luckOf, fmtS } from './economy';
 import { chooseNumber, type Dice, type Sounding } from './sounding';
 import { settleRoll, multOf, termsFor, typicalXp, type Breakdown, type Term } from './settle';
@@ -17,7 +19,7 @@ import { takePick, rerollPick, fillOffers, buyModule, rerollOffers, buySlot, tog
 import { spendHold, toggleLock, lockPos, lockLen, reelOf, holdCap, mullCap } from './holds';
 import { isBonus, bonusEvery, luckNow, pityNext, openCrate, nearMiss, CRATE_GLYPH, TONIC_NAME, type CrateKind } from './hooks';
 import { TONIC_IDS, type TonicId } from './state';
-import { CRATE } from '../game/timing';
+import { CRATE, AUTO } from '../game/timing';
 import { fillContracts, rerollContract, contractText, contractShort, rewardText } from './contracts';
 import { archive } from './perks';
 import { PACING } from './pacing';
@@ -30,6 +32,14 @@ let st: Stage;
 export function initFlow(stage: Stage) {
   st = stage;
   st.Reel.onReel(i => { if (st.V.mode === 'descent') lockReel(i); });
+  // Time away: offline sounding and slack water, settled before the first rest() draws the dive
+  const gone = D.meta.seen ? (Date.now() - D.meta.seen) / 1000 : 0, lb = gone > 0 ? away(D, gone, LIVE) : null;
+  if (lb) { st.V.logbook = lb; saveDescentNow(D); }
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt) { const s = (Date.now() - hiddenAt) / 1000; hiddenAt = 0; returned(s); }
+  });
   if (migrated) setTimeout(() => { st.toast(`Descent 2.0: your old dive became ${migrated} Pressure (+${migrated * 2}% XP for good) and ${D.meta.nodules} Nodules`); st.emit(); }, 900);
 }
 
@@ -45,6 +55,9 @@ export interface DHud {
   /** rolls to the next bonus sounding (0: the next press is one), and the pity count toward a guaranteed Epic+ */ bonusIn: number; pity: number; pityMax: number;
   /** Fever heat and state, crates waiting, and active tonics with rolls left */ heat: number; fever: boolean; crates: number; tonics: { id: TonicId; name: string; left: number }[];
   /** the contract closest to done, and the Archive % */ job: { short: string; have: number; need: number } | null; archive: number;
+  /** Pressure held and what resurfacing now would pay, dives so far, whether the Auto-sounder is owned, the
+      depth rolled at and the deepest opened, and slack-water rolls left */
+  pressure: number; gain: number; dives: number; autoOwned: boolean; at: number; depth: number; slack: number;
 }
 /** The flotsam crate's slot while it's open. */
 export interface CrateView { glyphs: string[]; stopped: number; text: string; kind: CrateKind; k: number; key: number }
@@ -58,6 +71,7 @@ export function syncHud() {
     tonics: TONIC_IDS.filter(id => D.run.tonics[id] > 0).map(id => ({ id, name: TONIC_NAME[id], left: D.run.tonics[id] })),
     job: (() => { const c = D.run.contracts.slice().sort((a, b) => b.have / b.need - a.have / a.need)[0]; return c ? { short: contractShort(c), have: c.have, need: c.need } : null; })(),
     archive: archive(D.meta),
+    pressure: D.meta.pressure, gain: resurfaceGain(D), dives: D.meta.dives, autoOwned: hullHas(D.meta, 'auto'), at: diveAt(D), depth: D.run.depth, slack: D.meta.slack,
   };
   st.V.dh.luck = luckNow(D);
   document.documentElement.classList.toggle('fever', st.V.mode === 'descent' && D.run.fever);
@@ -82,18 +96,20 @@ export async function play(force: number | null = null, { preview = false, depth
   const { V, G, Reel, Scene, Sound } = st;
   if (G.busy) return;
   G.busy = true; G.skip = false; G.preview = preview; Sound.init();
-  const d = preview && depth ? depth : D.run.depth;
+  const d = preview && depth ? depth : diveAt(D);
   if (Reel.count() !== reelsAt(d)) Reel.setCount(reelsAt(d));
   V.reelDepth = d; st.useFloors(d);
   const now = performance.now(), dt = lastPress ? Math.min(30, (now - lastPress) / 1000) : 0;
   if (!preview) lastPress = now;
-  const speed: RunSpeed = document.hidden ? 'instant' : speedOf(D);
   // A lock spends its Hold charge on this press: the locked digits stay and only the open reels roll.
   const held = force == null && !preview ? spendHold(D) : null;
   const bonus = force == null && !preview && isBonus(D);
   if (held) Reel.setHeld(held.split('').map((c, i) => [reelOf(d, i), c !== '_'] as const).reduce<boolean[]>((m, [k, v]) => { m[k] = v; return m; }, []));
   else if (!preview) Reel.setHeld([]);
   let snd: Sounding = force != null ? { n: force, r: scoreAt(force, d), ghosts: [], luck: 1 } : chooseNumber(D, d, LIVE, held);
+  // The Auto-sounder plays fast, except for rolls of the tier it was told to show in full.
+  const byAuto = auto && force == null && !preview;
+  const speed: RunSpeed = document.hidden ? 'instant' : byAuto ? (snd.r.tier >= D.opts.autoShow ? 'show' : D.run.tonics.tide > 0 ? 'turbo' : speedsOf(D).at(-1)!) : speedOf(D);
   V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip';
   st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
   V.haulTitle = preview ? 'Replay' : `Roll ${fmt(D.meta.rolls + 1)}`; V.haulCount = '';
@@ -106,14 +122,14 @@ export async function play(force: number | null = null, { preview = false, depth
     if (bonus) Sound.sonar(.2, 4);
     if (speed === 'show') Sound.press();
     Sound.music?.cue({ type: 'press', speed: musicSpeed(speed) });
-    snd = await spinIn(snd, d, speed, held, force == null && !preview);
+    snd = await spinIn(snd, d, speed, held, force == null && !preview && !byAuto);
   }
   const r = snd.r, n = snd.n;
   // Settle once the number is final, then animate what it paid. A replay settles a throwaway copy so its XP line still shows.
   const b = settleRoll(preview ? structuredClone(D) : D, r, { dt, rng: LIVE.rng });
   if (!preview) last = b;
   // The lead sinks with the XP the roll pays, so unknown signals don't move it.
-  const zoneOf = (paid: number) => leadU(b.before.xp + (preview ? 0 : paid * b.mult), d);
+  const zoneOf = (paid: number) => leadU(b.before.xp + (preview ? 0 : paid * b.mult), preview ? d : b.before.depth);
   r.u = zoneOf(b.base); r.fm = Math.round(fathoms(r.u));
 
   if (speed === 'instant') {
@@ -238,7 +254,7 @@ async function finish(b: Breakdown, speed: RunSpeed, preview: boolean) {
   syncHud(); G.busy = false; V.rollLabel = 'Roll';
   st.emit();
   if (r.tier === 6 && !instant && !preview) await st.mythicCard(r);
-  if (b.picks && !instant && !preview) openPick();
+  if (b.picks && !instant && !preview && !auto) openPick();
 }
 
 function notify(b: Breakdown) {
@@ -257,7 +273,7 @@ function notify(b: Breakdown) {
   b.contracts.forEach(c => { st.toast(`Contract done: ${contractText(c)}. ${rewardText(c.reward)}`); Sound.fanfareSet(); });
   for (const e of b.events) {
     if (e.type === 'digit') st.toast(`Reel ${e.depth} added: ${TIERS[e.depth - 1].zone}. +${opensAt(e.depth)} badges opened`);
-    if (e.type === 'max') st.toast(`Level ${LEVELS}. Resurface is coming: trade this dive for Pressure and dive again faster`);
+    if (e.type === 'max') st.toast(`Level ${LEVELS}: the dive is as deep as it goes. Resurface (U) to turn it into Pressure`);
   }
 }
 
@@ -280,8 +296,9 @@ async function climb(b: Breakdown, speed: RunSpeed) {
       await levelMoment(e, T);
     }
   }
-  if (Reel.count() !== reelsAt(D.run.depth)) { Reel.setCount(reelsAt(D.run.depth)); Reel.setNow(G.lastResult?.n ?? 0); }
-  V.reelDepth = D.run.depth;
+  const at = diveAt(D);
+  if (Reel.count() !== reelsAt(at)) { Reel.setCount(reelsAt(at)); Reel.setNow(G.lastResult?.n ?? 0); }
+  V.reelDepth = at;
   V.gain = null; showLvl(D.run, !T || G.skip); st.emit();
 }
 const AMBER = '#ffd277', gold = () => TIERS[6].color;
@@ -313,9 +330,11 @@ export function rest() {
   const { V, Reel, Scene } = st;
   V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; V.near = null; Reel.highlight(0, null);
   fillContracts(D, LIVE.rng, typicalXp(D));
-  Reel.setCount(reelsAt(D.run.depth)); V.reelDepth = D.run.depth; st.refreshStats(); showLvl(D.run, true); syncHud();
+  const at = diveAt(D);
+  Reel.setCount(reelsAt(at)); V.reelDepth = at; st.refreshStats(); showLvl(D.run, true); syncHud();
   applyHeld();
-  const last = D.meta.last;
+  // the last roll, unless the depth selector now rolls fewer reels than it had
+  const last = D.meta.last && D.meta.last.d <= at ? D.meta.last : null;
   if (last) {
     const r = scoreAt(last.n, last.d);
     r.u = leadU(D.run.xp, D.run.depth); r.fm = Math.round(fathoms(r.u));
@@ -324,11 +343,11 @@ export function rest() {
     V.haulTitle = 'Last roll';
     V.haul = { rows: st.rows(byEpDesc(r), () => false, false, x => !isLicensed(D, x.name)), outranked: r.outranked };
   } else {
-    st.useFloors(D.run.depth);
+    st.useFloors(at);
     Reel.setNow(0); Reel.allOff(); st.setHex(null); st.setEP(0); Scene.sink(leadU(D.run.xp, D.run.depth), 8);
     st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
-    V.haulTitle = 'Descent'; V.haulCount = `Depth ${D.run.depth}`; V.haul = null;
-    V.stamp = { text: '', mythic: false, hit: 0 }; V.meta = { text: `${D.run.depth === 1 ? 'One reel' : `${D.run.depth} reels`}: 0 to ${fmt(sizeAt(D.run.depth) - 1)}. Level up to add the next.` };
+    V.haulTitle = 'Descent'; V.haulCount = `Depth ${at}`; V.haul = null;
+    V.stamp = { text: '', mythic: false, hit: 0 }; V.meta = { text: at < D.run.depth ? `Rolling at depth ${at}: 0 to ${fmt(sizeAt(at) - 1)}.` : `${at === 1 ? 'One reel' : `${at} reels`}: 0 to ${fmt(sizeAt(at) - 1)}. Level up to add the next.` };
   }
 }
 
@@ -352,12 +371,12 @@ export function licence(name: string) {
 }
 /* ---------- Holds ---------- */
 /** Mark the locked reels. */
-function applyHeld() { const d = D.run.depth; st.Reel.setHeld(Array.from({ length: reelsAt(d) }, (_, i) => D.run.lock.includes(lockPos(d, i)))); }
+function applyHeld() { const d = diveAt(D); st.Reel.setHeld(Array.from({ length: reelsAt(d) }, (_, i) => D.run.lock.includes(lockPos(d, i)))); }
 /** Lock or unlock reel i (from the left) for the next press. Click a reel, or Shift+1 to Shift+7. */
 export function lockReel(i: number) {
   const { G, V, Sound } = st;
   if (G.busy || V.pickOpen || V.mode !== 'descent') return false;
-  const d = D.run.depth, pos = lockPos(d, i);
+  const d = diveAt(D), pos = lockPos(d, i);
   if (pos < 0) { st.toast('The carry reel never holds'); st.emit(); return false; }
   if (!toggleLock(D, pos)) {
     st.toast(!D.run.holds ? 'No Hold charges. Every level-up grants one; the Clamp stores more'
@@ -459,6 +478,80 @@ export const rigSlot = () => !st.G.busy && rigDone(buySlot(D), 'Not enough Nodul
 export const rerollC = (id: number) => !st.G.busy && rigDone(rerollContract(D, id, LIVE.rng, typicalXp(D)), `A contract reroll costs ${PACING.contracts.reroll} Salvage`);
 export const rigToggle = (id: ModId) => !st.G.busy && rigDone(toggleSlot(D, id), 'Every slot is full. Unslot a module first');
 
+/* ---------- Resurface and the Hull ---------- */
+/** End the dive for its Pressure. The Hull pane asks first. */
+export function resurface() {
+  const { G, Sound, Scene, FX } = st;
+  if (G.busy) return 0;
+  const g = resurfaceD(D);
+  if (!g) { st.toast('Not yet: a dive pays its first Pressure at 1,000,000 XP'); st.emit(); return 0; }
+  setAuto(false); st.V.pickOpen = false; st.G.lastResult = null; saveDescentNow(D);
+  if (st.V.drawer.open) st.closeDrawer();
+  st.toast(`Resurfaced: +${g} Pressure. Every Pressure you've earned adds ${PACING.pressureXp * 100}% to MULT for good, and the Hull (U) spends it`);
+  Sound.fanfareSet(); Scene.sink(0, 3); Scene.ping();
+  if (!st.reduced) { const q = st.$('reels').getBoundingClientRect(); FX.burst(q.left + q.width / 2, q.top + q.height / 2, AMBER, 70, 6); }
+  st.flashText('Surface', AMBER, true);
+  if (st.V.mode === 'descent') rest();
+  st.emit();
+  return g;
+}
+/** Buy a Hull node with Pressure. */
+export function hullBuy(id: HullId) {
+  if (st.G.busy || !buyHull(D.meta, id)) { st.toast(`${NODE[id].name} costs ${hullCost(id)} Pressure`); st.emit(); return false; }
+  st.Sound.fresh(); st.toast(`Hull: ${NODE[id].name}`); syncHud(); saveDescentNow(D);
+  if (st.V.mode === 'descent' && !st.G.busy) rest();
+  st.emit();
+  return true;
+}
+/** The depth selector: roll at depth `d` (0 or the deepest opened: the deepest). */
+export function setAt(d: number) {
+  if (st.G.busy || !hullHas(D.meta, 'selector')) return false;
+  D.run.at = d >= 1 && d < D.run.depth ? d : 0; D.run.lock = [];
+  st.Sound.ui(); saveD();
+  if (st.V.mode === 'descent') rest();
+  st.emit();
+  return true;
+}
+/** Which tiers the Auto-sounder still shows in full (7: none). */
+export function setAutoShow(t: number) { D.opts.autoShow = Math.max(0, Math.min(7, t)); saveD(); st.emit(); }
+
+/* ---------- The Auto-sounder ---------- */
+let auto = false, autoT = 0;
+export const autoOn = () => auto;
+/** Turn the Auto-sounder on or off. It pauses while a panel, pick or crate is open, or the tab is hidden. */
+export function setAuto(on: boolean) {
+  if (on && !hullHas(D.meta, 'auto')) { st.toast('The Auto-sounder is a Hull node, in the Winch branch (U)'); st.emit(); return false; }
+  if (auto === on) return true;
+  auto = on; st.V.auto = on; clearTimeout(autoT);
+  st.toast(on ? `Auto-sounder on: a roll every ${autoEvery(D)} s. A stops it` : 'Auto-sounder off'); st.Sound.ui();
+  if (on) autoTick();
+  st.emit();
+  return true;
+}
+function autoLater(ms: number) { clearTimeout(autoT); if (auto) autoT = window.setTimeout(autoTick, ms); }
+async function autoTick() {
+  const { V, G } = st;
+  if (!auto) return;
+  if (V.mode !== 'descent') { setAuto(false); return; }
+  if (document.hidden || G.busy || V.pickOpen || V.crate || V.finish || V.drawer.open || V.logbook) { autoLater(AUTO.gap * 2); return; }
+  const t0 = performance.now();
+  await play();
+  autoLater(Math.max(AUTO.gap, autoEvery(D) * 1000 - (performance.now() - t0)));
+}
+
+/* ---------- Time away ---------- */
+/** Settle time away (offline sounding and slack water) and open the Logbook. Tests pass the seconds. */
+export function returned(seconds: number): Logbook | null {
+  if (st.G.busy) { setTimeout(() => returned(seconds), 500); return null; }
+  const lb = away(D, seconds, LIVE);
+  if (!lb) return null;
+  saveDescentNow(D); st.V.logbook = lb; syncHud();
+  if (st.V.mode === 'descent') rest();
+  st.emit();
+  return lb;
+}
+export function closeLogbook() { st.V.logbook = null; st.emit(); }
+
 /** Pick a Descent speed; one the Winch hasn't unlocked yet is refused. */
 export function setSpeed(v: DSpeed) {
   if (!speedsOf(D).includes(v)) { st.toast(v === 'fast' ? 'Fast unlocks at Winch level 5' : 'Turbo unlocks at Winch level 10'); st.emit(); return; }
@@ -466,6 +559,7 @@ export function setSpeed(v: DSpeed) {
 }
 export function wipe() {
   if (st.G.busy) return;
+  setAuto(false);
   D = freshSave(); saveDescentNow(D);
   if (st.V.mode === 'descent') rest();
   st.toast('Descent progress erased. Classic is untouched.');
@@ -481,7 +575,9 @@ export function jump(level: number, into = 0) {
   st.emit();
 }
 /** Dev and tests: hand out currencies and upgrades. */
-export function give(o: { salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number; bonusIn?: number; pity?: number; heat?: number; fever?: boolean; crates?: number; tonics?: Partial<Record<TonicId, number>> }) {
+export function give(o: { hull?: HullId[]; slack?: number; seen?: number; salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[]; holds?: number; mulls?: number; bonusIn?: number; pity?: number; heat?: number; fever?: boolean; crates?: number; tonics?: Partial<Record<TonicId, number>> }) {
+  if (o.hull) for (const id of o.hull) if (NODE[id] && !D.meta.hull.includes(id)) D.meta.hull.push(id);
+  if (o.slack != null) D.meta.slack = o.slack;
   // hook counters set exact values (for tests)
   if (o.bonusIn != null) D.run.bonusIn = Math.max(0, Math.min(bonusEvery(D) - 1, o.bonusIn));
   if (o.pity != null) D.run.pity = Math.max(0, Math.min(PACING.pity.hard - 1, o.pity));

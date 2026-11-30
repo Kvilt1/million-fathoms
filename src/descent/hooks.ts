@@ -6,7 +6,7 @@ import { PACING } from './pacing';
 import { luckOf } from './economy';
 import { holdCap, lockLen } from './holds';
 import { scoreAt } from './score';
-import { TONIC_IDS, type DSave, type TonicId } from './state';
+import { TONIC_IDS, hullHas, type DSave, type TonicId } from './state';
 import { perk } from './perks';
 
 const P = PACING;
@@ -14,7 +14,7 @@ type Rng = () => number;
 
 /* ---------- Bonus soundings ---------- */
 /** Every how many rolls a bonus sounding comes, after the Lure. */
-export const bonusEvery = (s: DSave) => Math.max(2, P.bonus.every - P.shop.lure.per * s.run.shop.lure - perk(s.meta, 'bonus'));
+export const bonusEvery = (s: DSave) => Math.max(2, P.bonus.every - P.shop.lure.per * s.run.shop.lure - perk(s.meta, 'bonus') - (hullHas(s.meta, 'bonus8') ? P.hull.bonus : 0));
 /** The next press is a bonus sounding. */
 export const isBonus = (s: DSave) => s.run.bonusIn <= 0;
 

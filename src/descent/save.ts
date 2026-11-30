@@ -4,7 +4,8 @@
    best rolls and stats carry over, and its XP becomes starting Pressure. The v1 key is never deleted. */
 import { LEVELS, depthOf, gain } from './levels';
 import { PACING } from './pacing';
-import { freshSave, type DSave, type DLog, type DBest } from './state';
+import { freshSave, HULL_IDS, type DSave, type DLog, type DBest, type HullId } from './state';
+import { pressureFor } from './prestige';
 import { BY_NAME } from '../game/score';
 import { isModId, type ModId } from './modules';
 import { cardOk } from './picks';
@@ -89,6 +90,11 @@ export function parseDescent(raw: string | null): DSave {
     m.last = isLast(m.last) ? { n: m.last.n, d: m.last.d } : null;
     m.pressure = Math.floor(m.pressure); m.pressureEarned = Math.max(m.pressure, Math.floor(m.pressureEarned));
     if (!['show', 'fast', 'turbo'].includes(s.opts.speed)) s.opts.speed = 'show';
+    s.opts.autoShow = Math.min(7, Math.floor(s.opts.autoShow));
+    // Resurface and the Hull: known nodes, once each; whole counters
+    m.hull = [...new Set((Array.isArray(m.hull) ? m.hull : []).filter((id: unknown): id is HullId => HULL_IDS.includes(id as HullId)))];
+    m.dives = Math.floor(m.dives); m.slack = Math.floor(m.slack); m.carry = Math.min(P.luck.max, m.carry);
+    r.at = Math.floor(r.at); if (r.at >= r.depth) r.at = 0;
     const caught = gain(r, 0).p;
     r.level = caught.level; r.depth = caught.depth;
     return s;
@@ -96,8 +102,7 @@ export function parseDescent(raw: string | null): DSave {
 }
 export const serializeDescent = (d: DSave) => JSON.stringify(d);
 
-/** Pressure for some run XP: floor(cbrt(XP ÷ pressureDiv)). */
-export const pressureFor = (xp: number) => Math.floor(Math.cbrt(Math.max(0, xp) / PACING.pressureDiv) + 1e-9);
+export { pressureFor };
 /** Convert a Descent v1 save: a fresh dive, the old badges, bests and stats kept, the old XP turned into
     starting Pressure (at least 1 for anyone who rolled), and the Nodules those badges' first finds would
     have paid. Null if there's nothing worth converting. */

@@ -10,12 +10,13 @@ import { fireAll, type Fire } from './modules';
 import { drawPick, type Rng } from './picks';
 import { grantCharges } from './holds';
 import { afterRoll, hookSalvage, type HookEvents } from './hooks';
-import { perk, masteryMult, CASINO } from './perks';
+import { perk, masteryMult, hitsOf, CASINO } from './perks';
+import { archivistMult } from './prestige';
 import { fillContracts, progressContracts } from './contracts';
 import type { Contract } from './state';
 import { SETS, setDone, completeSets, type BadgeSet } from '../game/sets';
 import { badgeAt, type DResult } from './score';
-import type { DSave } from './state';
+import { diveAt, type DSave } from './state';
 
 const P = PACING;
 /** One part of MULT: an addition to the 1 + Σ part, or a factor. */
@@ -45,6 +46,9 @@ export function termsFor(s: DSave): Term[] {
   const sp = perk(s.meta, 'mult');
   if (sp) t.push({ src: 'Set perks', kind: 'add', v: sp });
   if (s.meta.pressureEarned) t.push({ src: 'Pressure', kind: 'mul', v: 1 + P.pressureXp * s.meta.pressureEarned });
+  const am = archivistMult(s.meta);
+  if (am > 1) t.push({ src: 'Archivist', kind: 'mul', v: am });
+  if (s.meta.slack > 0) t.push({ src: 'Slack water', kind: 'mul', v: P.slack.mult });
   if (s.run.fever) t.push({ src: 'Fever', kind: 'mul', v: P.fever.mult });
   return t;
 }
@@ -52,9 +56,9 @@ export function termsFor(s: DSave): Term[] {
 /** XP a typical roll pays right now, for "~N rolls to Lv X": the mean of the latest rolls at this depth,
     or, before there are enough, about 100 EP for every licensed badge the depth can roll, times MULT. */
 export function typicalXp(s: DSave) {
-  const recent = s.meta.log.filter(l => l.d === s.run.depth).slice(0, 20);
+  const recent = s.meta.log.filter(l => l.d === diveAt(s)).slice(0, 20);
   if (recent.length >= 5) return recent.reduce((a, l) => a + l.x, 0) / recent.length;
-  return 100 * s.run.licences.filter(n => badgeAt(n, s.run.depth)?.count > 0).length * multOf(termsFor(s));
+  return 100 * s.run.licences.filter(n => badgeAt(n, diveAt(s))?.count > 0).length * multOf(termsFor(s));
 }
 
 /** Settle roll r into save s (changed in place) and return what it paid. */
@@ -77,7 +81,7 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   // XP: licensed paid EP, plus what base modules add, × MULT (the shop, picks and Pressure, then the modules)
   const licd = (b: { name: string }) => isLicensed(s, b.name), lic = new Set(r.paid.filter(licd).map(b => b.name));
   // mastery stars (lifetime hits, this one included) and the Casino perk boost each licensed badge's EP
-  const casino = perk(meta, 'casino'), boosted = (b: { name: string; ep: number }) => b.ep * masteryMult(meta.badges[b.name] || 0) * (CASINO.has(b.name) ? 1 + casino : 1);
+  const casino = perk(meta, 'casino'), boosted = (b: { name: string; ep: number }) => b.ep * masteryMult(hitsOf(meta, b.name)) * (CASINO.has(b.name) ? 1 + casino : 1);
   const paid = r.paid.filter(b => lic.has(b.name)), rawEp = paid.reduce((a, b) => a + b.ep, 0), paidEp = Math.round(paid.reduce((a, b) => a + boosted(b), 0));
   const fires = fireAll(run.modules, { r, earned: r.earned.filter(licd), paid, outranked: r.outranked.filter(licd), streak: run.streak, found: run.found.length });
   const statics = termsFor(s), staticMult = multOf(statics);
@@ -95,6 +99,7 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   grantCharges(s, picks, g.events.filter(e => e.type === 'digit').length);
   if (g.events.some(e => e.type === 'digit')) run.lock = [];
 
+  if (meta.slack > 0) meta.slack--;
   const contracts = progressContracts(s, { tier: r.tier, earned: r.earned.map(b => b.name), fresh: fresh.size, xp, salvage, fever, roll: run.rolls });
   meta.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size, x: xp });
   if (meta.log.length > 300) meta.log.length = 300;

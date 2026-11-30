@@ -4,8 +4,8 @@
 import { botReport, fmtMin } from '../src/descent/bot';
 import { TABLE } from '../src/descent/levels';
 
-const minutes = +(process.argv[2] || 120), seeds = +(process.argv[3] || 9), t0 = Date.now();
-const rep = botReport(Array.from({ length: seeds }, (_, i) => i + 1), minutes);
+const minutes = +(process.argv[2] || 120), seeds = +(process.argv[3] || 9), dives = +(process.argv[4] ?? 6), t0 = Date.now();
+const rep = botReport(Array.from({ length: seeds }, (_, i) => i + 1), minutes, dives);
 console.log(`Pacing bot: ${rep.runs} runs of ${minutes} minutes of play, median ${rep.rolls.toLocaleString('en-US')} rolls (${((Date.now() - t0) / 1000).toFixed(1)} s)\n`);
 console.log(`Fever on ${(rep.fever * 100).toFixed(0)}% of rolls, ${rep.crates} crates opened, longest wait for an Epic+ ${rep.maxGap} rolls\n`);
 console.log('Milestone            Median     Runs');

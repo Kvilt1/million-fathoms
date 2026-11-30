@@ -2,7 +2,9 @@
    generator and a simple policy, and times every roll with the real reveal timings. It takes the first
    card of every pick, buys whatever is cheapest (an upgrade or the licence for the steadiest unlicensed
    badge) while it can afford it, spends Nodules on modules for free slots and then on slots, opens every
-   flotsam crate, and always plays at the fastest unlocked speed. Pure, so it runs in tests, in
+   flotsam crate, and always plays at the fastest unlocked speed. Given `dives`, it resurfaces once a level
+   has taken PACING.bot.wall minutes (or at the cap) and the dive pays at least PACING.bot.minGain Pressure,
+   and no less than the last one did, and spends Pressure on the Hull in PACING.bot.order. Pure, so it runs in tests, in
    `npm run sim:descent` and in the dev Level table. */
 import { LEVELS } from './levels';
 import { reelsAt } from './score';
@@ -14,19 +16,24 @@ import { settleRoll } from './settle';
 import { takePick, fillOffers, buyModule, buySlot, modCost, slotCost, slotsOf, rigOpen } from './picks';
 import { descentRollMs } from '../game/timing';
 import { openCrate } from './hooks';
+import { resurface, resurfaceGain, buyHull } from './prestige';
+import { maxed } from './levels';
+import { PACING } from './pacing';
 
 export interface BotRun {
   /** minutes into play when each milestone was first reached */ at: Record<string, number>;
   /** minutes when each level was reached (index = level; level 1 is 0) */ levelAt: (number | null)[];
   rolls: number; minutes: number; save: DSave;
   /** share of rolls played in Fever, crates opened, longest wait for an Epic+ */ fever: number; crates: number; maxGap: number;
+  /** each finished dive: minutes into play when it ended, its last level, and the Pressure it paid */ dives: { min: number; level: number; gain: number }[];
 }
-export interface BotOpts { seed: number; /** stop after this much play */ minutes: number; /** or on reaching this level */ untilLevel?: number }
+export interface BotOpts { seed: number; /** stop after this much play */ minutes: number; /** or on reaching this level */ untilLevel?: number; /** resurface up to this many times */ dives?: number }
 
 export function runBot(o: BotOpts): BotRun {
   const s = freshSave(), dice = seededDice(o.seed), at: Record<string, number> = {};
   const levelAt: (number | null)[] = new Array(LEVELS + 1).fill(null); levelAt[1] = 0;
-  let ms = 0, dt = 0, fever = 0, crates = 0, gap = 0, maxGap = 0;
+  let ms = 0, dt = 0, fever = 0, crates = 0, gap = 0, maxGap = 0, levelMs = 0;
+  const dives: BotRun['dives'] = [];
   const mark = (k: string) => { if (at[k] === undefined) at[k] = ms / 60000; };
   s.opts.speed = 'turbo';
   while (ms < o.minutes * 60000) {
@@ -59,19 +66,26 @@ export function runBot(o: BotOpts): BotRun {
     ms += rollMs; dt = rollMs / 1000;
     for (const e of b.events) {
       if (e.type === 'max') { mark(`Lv ${LEVELS} full`); continue; }
-      levelAt[e.level] = ms / 60000;
+      levelMs = ms;
+      if (levelAt[e.level] === null) levelAt[e.level] = ms / 60000;
       if (e.type === 'digit') mark(`Reel ${e.depth}`);
     }
     if (o.untilLevel && s.run.level >= o.untilLevel) break;
+    const want = Math.max(PACING.bot.minGain, dives.at(-1)?.gain ?? 0);
+    if (dives.length < (o.dives ?? 0) && resurfaceGain(s) >= want && (ms - levelMs >= PACING.bot.wall * 60000 || maxed(s.run))) {
+      const level = s.run.level, gain = resurface(s);
+      dives.push({ min: ms / 60000, level, gain }); mark(`Resurface ${dives.length}`); levelMs = ms;
+      for (const id of PACING.bot.order) { if (s.meta.hull.includes(id)) continue; if (!buyHull(s.meta, id)) break; if (id === 'auto') mark('Auto-sounder'); }
+    }
   }
   if (!at['Fast']) delete at['Fast'];
-  return { at, levelAt, rolls: s.run.rolls, minutes: ms / 60000, save: s, fever: fever / Math.max(1, s.run.rolls), crates, maxGap };
+  return { at, levelAt, rolls: s.meta.rolls, minutes: ms / 60000, save: s, fever: fever / Math.max(1, s.meta.rolls), crates, maxGap, dives };
 }
 
 const median = (v: number[]) => { const a = v.slice().sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null; };
 /** Several seeded runs, summarised: the median minutes to each milestone and level, among runs that got there. */
-export function botReport(seeds: number[], minutes: number) {
-  const runs = seeds.map(seed => runBot({ seed, minutes }));
+export function botReport(seeds: number[], minutes: number, dives = 0) {
+  const runs = seeds.map(seed => runBot({ seed, minutes, dives }));
   const keys = [...new Set(runs.flatMap(r => Object.keys(r.at)))].sort((a, b) => (median(runs.map(r => r.at[a]).filter(v => v !== undefined)) ?? 0) - (median(runs.map(r => r.at[b]).filter(v => v !== undefined)) ?? 0));
   const milestones = keys.map(k => { const v = runs.map(r => r.at[k]).filter(x => x !== undefined); return { k, min: median(v)!, got: v.length }; });
   const levels = Array.from({ length: LEVELS + 1 }, (_, l) => { const v = runs.map(r => r.levelAt[l]).filter((x): x is number => x !== null); return { min: median(v), got: v.length }; });

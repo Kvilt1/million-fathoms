@@ -137,7 +137,7 @@ export function LevelBar() {
 }
 /** Under the bar: the rolls left at a typical roll (your recent XP per roll), and what the next reel opens. */
 function levelTeaser(l: { level: number; depth: number; have: number; need: number; maxed: boolean }, per: number) {
-  if (l.maxed) return 'Max level. Resurface is coming.';
+  if (l.maxed) return 'Max level. Resurface (U) turns this dive into Pressure.';
   const left = Math.max(1, Math.ceil((l.need - l.have) / Math.max(1, per)));
   const parts = [`~${fmt(left)} roll${left === 1 ? '' : 's'} to Lv ${l.level + 1 > LEVELS ? 'max' : l.level + 1}`];
   if (l.depth < PACING.maxDepth) {

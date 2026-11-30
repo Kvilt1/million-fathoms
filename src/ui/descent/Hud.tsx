@@ -3,7 +3,7 @@
 import { fmt } from '../../game/score';
 import { useGame, openDrawer } from '../../game/controller';
 import { fmtS } from '../../descent/economy';
-import { openPick, mulligan, keep, crate } from '../../descent/flow';
+import { openPick, mulligan, keep, crate, setAuto } from '../../descent/flow';
 import { MOD } from '../../descent/modules';
 import { PACING } from '../../descent/pacing';
 
@@ -21,7 +21,8 @@ export function Hooks() {
       <span className={'chip' + (h.fever ? ' fever' : '')} id="hHeat">{h.fever ? <>FEVER ×{F.mult} <b>{meter(h.heat - F.end, F.start - F.end)}</b></> : <>heat <b>{meter(h.heat, F.start)}</b></>}</span>
       {h.crates > 0 && <button className="chip crate" id="hCrate" onClick={() => crate()}>crate{h.crates > 1 ? ` x${h.crates}` : ''} [c]</button>}
       {h.tonics.map(t => <span key={t.id} className="chip tonic" data-tonic={t.id}>{t.name} <b>{t.left}</b></span>)}
-      {h.job && <button className="chip job" id="hJob" onClick={() => openDrawer('contracts')} title="Your contract closest to done">job <b>{fmt(Math.floor(h.job.have))}/{fmt(h.job.need)}</b> {h.job.short}</button>}
+      {h.slack > 0 && <span className="chip gold" id="hSlack" title="Back after a long break: XP ×2">slack water <b>×{PACING.slack.mult}</b> {h.slack}</span>}
+      {h.job && <button className="chip jobc" id="hJob" onClick={() => openDrawer('contracts')} title="Your contract closest to done">job <b>{fmt(Math.floor(h.job.have))}/{fmt(h.job.need)}</b> {h.job.short}</button>}
     </div>
   );
 }
@@ -37,6 +38,9 @@ export function DHud() {
       <span className="chip" id="hNod"><b>{fmt(h.nodules)}</b> nodules</span>
       <span className="chip" id="hLuck">luck <b>{h.luck.toFixed(1)}</b></span>
       <span className="chip" id="hMult">mult <b>×{h.mult.toFixed(2)}</b></span>
+      {(h.gain > 0 || h.dives > 0 || h.pressure > 0) && <button className={'chip' + (h.gain > 0 ? ' warm' : '')} id="hRes" onClick={() => openDrawer('hull')} title="Resurface: trade this dive for Pressure (U)">resurface <b>+{h.gain}</b> P{h.pressure > 0 && <> · {fmt(h.pressure)} held</>}</button>}
+      {h.autoOwned && <button className={'chip' + (V.auto ? ' gold' : '')} id="hAuto" aria-pressed={V.auto} onClick={() => setAuto(!V.auto)}>[a] auto {V.auto ? 'on' : 'off'}</button>}
+      {h.at < h.depth && <button className="chip" id="hAt" onClick={() => openDrawer('hull')} title="The depth selector: change it in the Hull (U)">at depth <b>{h.at}</b></button>}
       {(h.holds > 0 || h.locked > 0) && <span className={'chip' + (h.locked ? ' held' : '')} id="hHold" title="Click a reel or press Shift+1 to Shift+7 to lock it for the next press">holds <b>{h.holds}/{h.holdCap}</b>{h.locked > 0 && <> · {h.locked} locked</>}</span>}
       {h.mulls > 0 && <span className="chip" id="hMull" title="After the reels stop, G throws the number back">mulligans <b>{h.mulls}/{h.mullCap}</b></span>}
       {h.picks > 0 && <button className="chip pickw" id="hPick" onClick={() => openPick()}>{h.picks} pick{h.picks === 1 ? '' : 's'} waiting [p]</button>}

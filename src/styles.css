@@ -250,8 +250,42 @@ html.fever .xpline b.m { color: var(--red); }
 .cmodal .cfoot { display: grid; gap: 6px; justify-items: center; }
 .cmodal .hint { color: var(--faint); font-size: 15px; }
 /* Contracts, set perks and mastery */
-.hooks .job b { color: var(--amber-hi); }
+.hooks .jobc b { color: var(--amber-hi); }
 .jobs { display: grid; gap: 8px; margin: 6px 0 10px; }
+/* The Hull: resurface box, branches of nodes, and option rows */
+.surface { display: grid; gap: 4px; margin: 6px 0 12px; padding: 8px 10px 8px; background: var(--well); border-left: 2px solid var(--t5); }
+.surface .nm { font-size: 22px; color: var(--amber-hi); }
+.surface .nm b { color: var(--t5); }
+.surface .ds { color: var(--dim); font-size: 16px; }
+.surface .btn { justify-self: start; margin-top: 4px; }
+.surface .ask { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; color: var(--ink); }
+.hull { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 10px; }
+.branch { display: grid; gap: 2px; align-content: start; padding: 6px 10px; background: var(--well); }
+.branch h4 { margin: 0 0 2px; font-weight: normal; font-size: 20px; color: var(--amber); text-transform: lowercase; }
+.branch h4::before { content: '== '; color: var(--faint); }
+.node { display: grid; grid-template-columns: 3ch minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; padding: 2px 0; }
+.node .mk { color: var(--faint); white-space: pre; }
+.node .nm { color: var(--dim); }
+.node .ds { grid-column: 2 / 4; grid-row: 2; font-size: 15px; color: var(--faint); }
+.node .btn { grid-column: 3; grid-row: 1; font-size: 16px; padding: 1px 8px 0; }
+.node.own .mk, .node.own .nm { color: var(--t2); }
+.node.ok .nm { color: var(--amber-hi); }
+.node.ok .ds, .node.own .ds { color: var(--dim); }
+.node.locked, .node.soon { opacity: .6; }
+.opts { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-top: 12px; color: var(--dim); }
+.opts .opt { background: none; border: 0; padding: 0 2px; font: inherit; color: var(--dim); cursor: pointer; }
+.opts .opt.on { color: var(--bg); background: var(--amber); }
+.opts .opt:focus-visible { outline: 1px dashed var(--amber); }
+/* The Logbook of time away */
+.cmodal .lbook { justify-items: stretch; width: min(460px, 100%); }
+.lbook .away { margin: 0; font-size: 22px; color: var(--amber-hi); }
+.lbook ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; color: var(--dim); }
+.lbook li::before { content: '> '; color: var(--faint); }
+.lbook li b { color: var(--amber-hi); }
+.lbook .slack { margin: 0; color: var(--t5); }
+.lbook .hint { margin: 0; }
+.lbook .cfoot { display: flex; gap: 8px 16px; justify-content: center; flex-wrap: wrap; }
+.cmodal .chip::before { content: none; }
 .job { display: grid; gap: 3px; padding: 6px 10px; background: var(--well); border-left: 2px solid var(--amber); }
 .job .nm { font-size: 21px; color: var(--amber-hi); }
 .job .pr { color: var(--dim); white-space: nowrap; overflow: hidden; }

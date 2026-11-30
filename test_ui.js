@@ -415,6 +415,50 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   wiped.classic = await classicProgress(dp);
   expect(wiped.d.run.level === 1 && wiped.d.run.xp === 0 && wiped.d.meta.rolls === 0 && wiped.d.run.shop.winch === 0 && wiped.d.run.licences.length === 13 && await reelCount(dp) === 1, 'Reset Descent: back to one reel at level 1 with the starter licences');
   expect(wiped.classic === classicBefore && await dp.evaluate(() => { const c = JSON.parse(localStorage.getItem('million-fathoms-v1') || '{"rolls":0}'); return c.rolls === 0 && !c.log?.length; }), 'Descent rolls and Reset Descent leave Classic progress alone');
+  // Resurface: the HUD offers it, U opens the Hull, and it asks first
+  await dp.evaluate(() => MF.descent.jump(17, 5e6)); await dp.waitForTimeout(100);
+  const pWant = await dp.evaluate(() => Math.floor(Math.cbrt(MF.descent.state.run.xp / 1e6) + 1e-9));
+  const rs0 = await dp.evaluate(() => document.getElementById('hRes')?.textContent);
+  await dp.click('#hRes'); await dp.waitForTimeout(200);
+  const ug = await dp.evaluate(() => document.getElementById('uGain')?.textContent);
+  await dp.screenshot({ path: `${OUT}/d7-hull.png` });
+  await dp.click('#uRes'); await dp.waitForTimeout(80);
+  const asked = await dp.isVisible('#uYes') && await dp.evaluate(() => MF.descent.state.run.level === 17);
+  await dp.click('#uYes'); await dp.waitForTimeout(400);
+  const rs1 = await dp.evaluate(() => ({ lvl: MF.descent.state.run.level, P: MF.descent.state.meta.pressure, dives: MF.descent.state.meta.dives }));
+  expect(rs0 === `resurface +${pWant} P` && ug === `+${pWant}` && asked && rs1.lvl === 1 && rs1.P === pWant && rs1.dives === 1 && await reelCount(dp) === 1, `Resurface: HUD "${rs0}", the Hull asks first, then +${pWant} Pressure and a new dive at one reel`);
+  // the Hull: nodes in order, for Pressure; Fast from the start unlocks Fast at once
+  await dp.keyboard.press('u'); await dp.waitForTimeout(200);
+  const locked = await dp.evaluate(() => document.querySelector('[data-hull=turbo]').disabled);
+  await dp.click('[data-hull=fast]'); await dp.waitForTimeout(80);
+  const hb = await dp.evaluate(() => ({ own: document.querySelector('[data-node=fast]').classList.contains('own'), P: MF.descent.state.meta.pressure, fast: !document.querySelector('[data-speed=fast]')?.classList.contains('locked') }));
+  expect(locked && hb.own && hb.P === pWant - 1 && hb.fast, `Hull: Turbo waits for Fast; buying Fast from the start costs 1 Pressure and unlocks Fast`);
+  // the Auto-sounder rolls on its own until A stops it
+  await dp.evaluate(() => MF.descent.give({ pressure: 9 }));
+  await dp.click('[data-hull=turbo]'); await dp.click('[data-hull=auto]'); await dp.keyboard.press('Escape'); await dp.waitForTimeout(100);
+  const a0 = await dp.evaluate(() => ({ chip: document.getElementById('hAuto')?.textContent, rolls: MF.descent.state.meta.rolls }));
+  await dp.keyboard.press('a');
+  await dp.waitForFunction(r => MF.descent.state.meta.rolls >= r + 2, a0.rolls, { timeout: 15000 });
+  const a1 = await dp.evaluate(() => ({ on: MF.descent.auto, chip: document.getElementById('hAuto')?.textContent }));
+  await dp.keyboard.press('a'); await settle(dp);
+  const a2 = await dp.evaluate(() => MF.descent.state.meta.rolls); await dp.waitForTimeout(3500);
+  expect(a0.chip === '[a] auto off' && a1.on && a1.chip === '[a] auto on' && !(await dp.evaluate(() => MF.descent.auto)) && await dp.evaluate(() => MF.descent.state.meta.rolls) === a2, `Auto-sounder: A starts it ("${a1.chip}"), it rolls on its own, and A stops it`);
+  // the depth selector rolls at a shallower opened depth
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); MF.descent.give({ hull: ['depth2', 'depth3', 'selector'] }); MF.descent.jump(11); });
+  await dp.keyboard.press('u'); await dp.waitForTimeout(150); await dp.click('[data-at="1"]'); await dp.keyboard.press('Escape'); await dp.waitForTimeout(100);
+  const at1 = { reels: await reelCount(dp), chip: await dp.evaluate(() => document.getElementById('hAt')?.textContent) };
+  await dp.keyboard.press('Space'); await settle(dp);
+  const atd = await dp.evaluate(() => ({ d: MF.descent.state.meta.last.d, level: MF.descent.state.run.depth }));
+  await dp.evaluate(() => MF.descent.setAt(0));
+  expect(at1.reels === 1 && at1.chip === 'at depth 1' && atd.d === 1 && atd.level === 3 && await reelCount(dp) === 3, `depth selector: a depth-3 dive rolls at depth 1 ("${at1.chip}"), then back`);
+  // the Logbook: offline sounding while away, and slack water
+  await dp.evaluate(() => { while (MF.descent.state.run.picks.length) MF.descent.choose(0); MF.descent.give({ hull: ['auto2', 'offline'] }); MF.descent.away(5 * 3600); });
+  await dp.waitForTimeout(250);
+  const lb = await dp.evaluate(() => ({ open: !document.getElementById('logbook').hidden, rolls: document.getElementById('lbRolls')?.textContent, slack: document.getElementById('lbSlack')?.textContent }));
+  await dp.screenshot({ path: `${OUT}/d7b-logbook.png` });
+  await dp.keyboard.press('Space'); await dp.waitForTimeout(100);
+  const lb2 = await dp.evaluate(() => ({ open: !document.getElementById('logbook').hidden, busy: MF.game.busy, chip: document.getElementById('hSlack')?.textContent }));
+  expect(lb.open && lb.rolls === '6,000' && /next 100 rolls pay ×2 XP/.test(lb.slack || '') && !lb2.open && !lb2.busy && lb2.chip === 'slack water ×2 100', `Logbook: 5 hours away rolled ${lb.rolls} and starts slack water; Space closes it ("${lb2.chip}")`);
   await dp.click('[data-mode=classic]'); await dp.waitForTimeout(200);
   expect(await reelCount(dp) === 7 && await dp.isVisible('#sRolls') && !(await dp.$('#lvl')), 'switching back to Classic restores seven reels and Classic stats');
   // dev Level table with #dev

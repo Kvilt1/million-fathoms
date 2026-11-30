@@ -14,7 +14,9 @@ import { DREVEAL, REVEAL, badgeMs, descentBadgeMs } from '../src/game/timing';
 import { TABLE, LEVELS, gain, depthOf, bar, maxed, leadU } from '../src/descent/levels';
 import { PACING } from '../src/descent/pacing';
 import { parseDescent, serializeDescent, loadDescent, saveDescentNow, migrateV1, pressureFor, DESCENT_KEY, V1_KEY, loadMode, saveMode } from '../src/descent/save';
-import { freshSave } from '../src/descent/state';
+import { freshSave, diveAt, HULL_IDS } from '../src/descent/state';
+import { resurface, resurfaceGain, buyHull, hullState, hullCost, archivistMult, keptLicences, BRANCHES, NODE } from '../src/descent/prestige';
+import { away, awayRolls, slackFor, autoEvery } from '../src/descent/offline';
 import { salvageBase, shopCost, buyShop, luckOf, speedsOf, speedOf, winchFactor, licenceCost, buyLicence, grantLicence, isLicensed, steadiestUnlicensed } from '../src/descent/economy';
 import { chooseNumber, seededDice, soundings, seeded } from '../src/descent/sounding';
 import { settleRoll, multOf, termsFor } from '../src/descent/settle';
@@ -23,7 +25,7 @@ import { fireAll, MODULES, MOD_IDS, type ModCtx, type ModId } from '../src/desce
 import { drawPick, takePick, rerollPick, slotsOf, slotCost, buySlot, buyModule, fillOffers, toggleSlot, addModule, salvageBundle } from '../src/descent/picks';
 import { descentRollMs, dHold } from '../src/game/timing';
 import { isBonus, bonusEvery, luckNow, pityLuck, pityForced, afterRoll, openCrate, neighbours, nearMiss, hookSalvage } from '../src/descent/hooks';
-import { perk, setsDone, stars, masteryMult, nextStar, archive, CASINO } from '../src/descent/perks';
+import { perk, setsDone, stars, masteryMult, nextStar, archive, hitsOf, CASINO } from '../src/descent/perks';
 import { newContract, fillContracts, progressContracts, rerollContract, contractText } from '../src/descent/contracts';
 import { SETS } from '../src/game/sets';
 import { holdCap, mullCap, lockLen, lockPos, reelOf, canLock, toggleLock, pattern, spendHold, drawHeld, grantCharges } from '../src/descent/holds';
@@ -410,6 +412,67 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   const fx = parseDescent(JSON.stringify(bad));
   ok(fx.run.contracts.length === 3 && fx.run.cwait.length === 0, 'save repair drops broken contracts and extra waits');
 }
+/* ---------- Resurface and the Hull ---------- */
+{
+  ok(HULL_IDS.every(id => NODE[id]) && BRANCHES.length === 5 && BRANCHES.map(b => b.nodes.length).join() === '5,4,4,5,4', 'the Hull: 5 branches (Winch, Sonar, Charter, Archive, Descent), 22 nodes');
+  const s = freshSave();
+  ok(resurfaceGain(s) === 0 && resurface(s) === 0 && s.meta.dives === 0, 'a dive under 1,000,000 XP pays no Pressure and can\'t resurface');
+  Object.assign(s.run, { level: 17, depth: 4, xp: 64e6 + 5, salvage: 300, rolls: 999, shop: { ...s.run.shop, sonar: 4 }, perks: { salvage: 0, luck: .3, mult: .2 }, modules: ['hotHand', 'prime'] as ModId[], at: 2 });
+  s.run.licences.push('Pair', 'Palindrome', 'Flush', 'Repdigit'); s.meta.last = { n: 1234, d: 4 }; s.meta.badges = { Pair: 5 }; s.meta.nodules = 9;
+  ok(resurfaceGain(s) === 4, 'resurfacing at 64M XP pays 4 Pressure');
+  const g = resurface(s);
+  ok(g === 4 && s.meta.pressure === 4 && s.meta.pressureEarned === 4 && s.meta.dives === 1 && s.run.level === 1 && s.run.depth === 1 && s.run.xp === 0 && s.run.salvage === 0 && s.run.modules.length === 0 && s.run.licences.length === PACING.licences.start.length && s.run.at === 0, 'Resurface: +4 Pressure, and the dive starts over at level 1 with nothing bought');
+  ok(s.meta.badges.Pair === 5 && s.meta.nodules === 9 && s.meta.last === null && s.meta.carry === 0, 'Resurface keeps badges and Nodules, and forgets the last roll');
+  // buying nodes: in order, for Pressure
+  ok(hullState(s.meta, 'turbo') === 'locked' && !buyHull(s.meta, 'turbo') && hullState(s.meta, 'fast') === 'ok', 'a branch\'s nodes come in order');
+  const P0 = () => s.meta.pressure;
+  ok(buyHull(s.meta, 'fast') && P0() === 3 && hullState(s.meta, 'fast') === 'own' && !buyHull(s.meta, 'fast') && hullCost('turbo') === 3 && buyHull(s.meta, 'turbo') && P0() === 0, 'nodes cost 1, 3, 6, 12, 20 Pressure by position, once each');
+  ok(hullState(s.meta, 'trench') === 'soon' || hullState(s.meta, 'trench') === 'locked', 'the Trench node waits for the Trench');
+  ok(speedsOf(s).join() === 'show,fast,turbo' && s.run.shop.winch === 0, 'Fast and Turbo from the start unlock both speeds without the Winch');
+  // every other node's effect
+  const h = freshSave(), base = { luck: luckOf(h), every: bonusEvery(h), cap: holdCap(h), lic: licenceCost(h, 'Pair') };
+  h.meta.hull = ['luck', 'bonus8', 'hold2', 'lic20', 'mastery2'];
+  ok(Math.abs(luckOf(h) - base.luck - .2) < 1e-9 && bonusEvery(h) === base.every - 2 && holdCap(h) === base.cap + 1 && licenceCost(h, 'Pair') === Math.ceil(base.lic * .8), 'Sonar and Charter nodes: Luck +0.2, bonus every 8th roll, +1 Hold stored, licences 20% cheaper');
+  h.run.depth = 2; h.run.holds = 0; grantCharges(h, 1); ok(h.run.holds === 2, 'Double Hold: a level-up grants 2 Hold charges');
+  h.meta.badges = { Pair: 30 }; ok(hitsOf(h.meta, 'Pair') === 60 && stars(hitsOf(h.meta, 'Pair')) === 2, 'Fast mastery: every hit counts twice toward stars');
+  const a = freshSave(); a.meta.badges = Object.fromEntries(BADGES.slice(0, 120).map(b => [b.name, 1]));
+  ok(archivistMult(a.meta) === 1, 'no Archivist: no Archive MULT');
+  a.meta.hull = ['arch1']; ok(Math.abs(archivistMult(a.meta) - 1.12) < 1e-9 && termsFor(a).some(t => t.src === 'Archivist' && Math.abs(t.v - 1.12) < 1e-9), 'Archivist I: MULT ×(1 + Archive × 0.1), ×1.12 at 120%');
+  a.meta.hull = ['arch1', 'arch2', 'arch3']; ok(Math.abs(archivistMult(a.meta) - 1.6) < 1e-9, 'Archivist III: ×(1 + Archive × 0.5)');
+  const pd = freshSave(); pd.meta.badges = Object.fromEntries(SETS.find(x => x.name === 'Deep Space')!.members.map(n => [n, 1]));
+  const once = perk(pd.meta, 'mult'); pd.meta.hull = ['perks2']; ok(once > 0 && perk(pd.meta, 'mult') === 2 * once, 'Set perks doubled');
+  // the Charter and the Descent branch carry things into the next dive
+  const c = freshSave(); c.meta.hull = ['keep3', 'keepMod', 'depth2', 'carry'];
+  Object.assign(c.run, { level: 18, depth: 4, xp: 30e6, modules: ['prime', 'hotHand'] as ModId[], shop: { ...c.run.shop, sonar: 5 }, perks: { salvage: 0, luck: .5, mult: 0 } });
+  c.run.licences.push('Pair', 'Palindrome', 'Flush', 'Repdigit');
+  ok(keptLicences(c).join() === 'Pair,Palindrome,Flush', 'Keep 3 licences keeps the first three bought');
+  resurface(c);
+  ok(c.run.level === 6 && c.run.depth === 2 && c.run.xp === TABLE[5].start && c.run.modules.join() === 'prime' && ['Pair', 'Palindrome', 'Flush'].every(n => isLicensed(c, n)) && !isLicensed(c, 'Repdigit'), 'the next dive starts at depth 2 (level 6) with 3 licences and the first module');
+  ok(Math.abs(c.meta.carry - .1) < 1e-9 && Math.abs(luckOf(c) - (PACING.luck.base + .1)) < 1e-9, 'Echo carries 10% of the last dive\'s bought and picked Luck');
+  c.meta.hull.push('depth3'); c.run.xp = 2e6; resurface(c); ok(c.run.level === 11 && c.run.depth === 3, 'Start at depth 3: level 11');
+  // the depth selector
+  ok(diveAt(c) === 3, 'without the selector a dive rolls at its deepest depth');
+  c.run.at = 1; ok(diveAt(c) === 3, 'a chosen depth needs the depth selector');
+  c.meta.hull.push('selector'); ok(diveAt(c) === 1, 'with it, the dive rolls at the chosen depth');
+  c.run.at = 3; ok(diveAt(c) === 3, 'choosing the deepest depth is the same as no choice');
+  // Pressure ever earned adds to MULT
+  const pm = freshSave(); pm.meta.pressureEarned = 10; ok(termsFor(pm).some(t => t.src === 'Pressure' && Math.abs(t.v - 1.2) < 1e-9), 'each Pressure earned: +2% MULT');
+}
+/* ---------- Time away ---------- */
+{
+  const s = freshSave();
+  ok(awayRolls(s, 3600) === 0 && slackFor(3 * 3600) === 0 && slackFor(4 * 3600) === 100, 'no offline rolls without the Hull; 4 hours away is slack water');
+  s.meta.hull = ['offline'];
+  ok(awayRolls(s, 30) === 0 && awayRolls(s, 3600) === 600 && awayRolls(s, 24 * 3600) === awayRolls(s, 8 * 3600) && awayRolls(s, 8 * 3600) === 4800, 'offline: a roll every 3 s at half pace (600 an hour), capped at 8 hours');
+  s.meta.hull.push('auto2'); ok(autoEvery(s) === 1.5 && awayRolls(s, 3600) === 1200, 'Faster auto doubles it');
+  const t = Date.now(), lb = away(s, 5 * 3600, seededDice(4))!;
+  ok(lb.rolls === 6000 && s.meta.rolls === 6000 && lb.xp > 0 && s.run.level > 1 && lb.levels[1] === s.run.level && lb.best !== null && s.meta.slack === 100 && lb.slack === 100, `5 hours away: ${lb.rolls} real rolls (${Date.now() - t} ms), Lv 1 to ${s.run.level}, and slack water`);
+  const sl = freshSave(); sl.meta.slack = 2;
+  ok(termsFor(sl).some(t => t.src === 'Slack water' && t.v === 2), 'slack water: MULT ×2');
+  const x1 = settleRoll(sl, scoreAt(7, 1), { dt: 1, rng: seeded(1) }); settleRoll(sl, scoreAt(7, 1), { dt: 1, rng: seeded(1) });
+  ok(x1.terms.some(t => t.src === 'Slack water') && sl.meta.slack === 0 && !termsFor(sl).some(t => t.src === 'Slack water'), 'it counts down one roll at a time');
+  ok(away(freshSave(), 30, seededDice(1)) === null, 'a short absence changes nothing');
+}
 /* ---------- Roll timing for the bot ---------- */
 {
   const r = scoreAt(42, 3), o = { reels: 3, tier: r.tier, badges: r.paid.map(b => b.tier), outranked: r.outranked.length > 0, events: [], winch: 1 };
@@ -420,6 +483,9 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
 {
   const t = Date.now(), a = runBot({ seed: 1, minutes: 30 }), b = runBot({ seed: 1, minutes: 30 });
   ok(JSON.stringify(a.at) === JSON.stringify(b.at) && a.rolls === b.rolls, `the bot is repeatable (${a.rolls} rolls in 30 minutes of play, ${Date.now() - t} ms)`);
+  const r = runBot({ seed: 1, minutes: 120, dives: 2 });
+  ok(r.dives.length >= 1 && r.dives[0].min >= 30 && r.dives[0].min <= 90 && r.dives[0].gain >= 3, `the bot first resurfaces at ${r.dives[0]?.min.toFixed(0)} min for +${r.dives[0]?.gain} Pressure (target 45 to 60)`);
+  ok(r.dives.length < 2 || r.dives[1].min - r.dives[0].min <= 60, `and dives again in ${r.dives[1] ? (r.dives[1].min - r.dives[0].min).toFixed(0) + ' min' : '-'} (target 30 to 60)`);
   ok(a.levelAt[2] !== null && a.levelAt[2]! < 5 && a.at['first licence'] < 2 && a.at['first upgrade'] < 10 && a.at['first module'] < 3, `the bot levels up and buys early (first licence at ${a.at['first licence'].toFixed(1)} min, Lv 2 at ${a.levelAt[2]!.toFixed(1)} min, first module at ${a.at['first module'].toFixed(1)} min)`);
 }
 
@@ -430,8 +496,8 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(JSON.stringify(loadDescent()) === JSON.stringify(freshSave()), 'no save: a fresh dive at depth 1, level 1');
   const s = freshSave();
   Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0, clamp: 1, lure: 2 }, bonusIn: 4, pity: 12, heat: .4, fever: true, crates: 2, tonics: { brine: 3, tide: 0, magnet: 7 }, holds: 2, mulls: 1, lock: [0, 2], licences: ['Even', 'Odd', 'Single Digit', 'Pair', 'Palindrome', 'Flush'], bought: 3 });
-  Object.assign(s.meta, { rolls: 321, life: 999, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1, x: 12000 }], pressure: 2, pressureEarned: 5 });
-  s.opts.speed = 'fast';
+  Object.assign(s.meta, { rolls: 321, life: 999, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1, x: 12000 }], pressure: 2, pressureEarned: 5, hull: ['fast', 'depth2', 'depth3', 'selector'], dives: 3, carry: .2, slack: 40 });
+  s.run.at = 2; s.opts.speed = 'fast'; s.opts.autoShow = 5;
   saveDescentNow(s);
   ok(mem.has(DESCENT_KEY) && !mem.has('million-fathoms-v1') && DESCENT_KEY.endsWith('-v2'), 'Descent saves under its own v2 key, not Classic\'s');
   ok(JSON.stringify(loadDescent()) === JSON.stringify(s), 'save and load round-trip');

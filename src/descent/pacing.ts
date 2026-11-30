@@ -2,6 +2,7 @@
    economy, settle and sounding modules read it, and the pacing bot (npm run sim:descent, or the dev Level
    table with #dev) plays the real rules against it and reports minutes to each milestone. */
 import { HEAT } from '../engine/music/score';
+import type { HullId } from './state';
 
 /** What a set perk changes. */
 export type PerkKind = 'casino' | 'luck' | 'mult' | 'holdCap' | 'bonus' | 'crateNod' | 'pityHard' | 'feverBurn' | 'crate' | 'findNod' | 'licence' | 'salvage' | 'pitySoft' | 'reelMull' | 'tonic';
@@ -124,4 +125,25 @@ export const PACING = {
       Salvage. Find contracts aim at about `rolls` rolls of work. Rewards: Nodules (`nodules` min to max),
       a Hold charge, or a tonic for `tonic` × its usual length. */
   contracts: { slots: 3, delay: 5, reroll: 5, rolls: 70, maxFind: 12, nodules: [2, 4], tonic: 1, xpRolls: 60, feverRolls: 20, salvageRolls: 70, feverAfter: 100 },
+
+  /** The Hull tree, bought with Pressure. Each branch's nodes come in order, and the nth node of any branch
+      costs `cost[n]`. The rest are the nodes' effects (see prestige.ts for which node does what). */
+  hull: {
+    cost: [1, 3, 6, 12, 20],
+    luck: 0.2, bonus: 2, holdCap: 1, holdPer: 2, carry: 0.1,
+    keep: [3, 10], licence: 0.2, archivist: [0.1, 0.25, 0.5], mastery: 2, perks: 2,
+    depth: [2, 3],
+  },
+  /** Offline sounding: while you're away the Auto-sounder keeps rolling at `eff` of its pace, for up to
+      `capH` hours; under `minS` seconds away counts as never having left. */
+  offline: { eff: 0.5, capH: 8, minS: 60 },
+  /** Slack water: after `awayH` hours away (Hull or not), the next `rolls` rolls pay XP × `mult`. */
+  slack: { awayH: 4, rolls: 100, mult: 2 },
+  /** The pacing bot resurfaces once a level has taken `wall` minutes without a level-up (or at the cap) and
+      the dive pays at least `minGain` Pressure and no less than the last dive did. It spends Pressure on
+      the Hull in `order`. */
+  bot: {
+    wall: 8, minGain: 3,
+    order: ['depth2', 'fast', 'keep3', 'luck', 'arch1', 'turbo', 'keepMod', 'bonus8', 'auto', 'depth3', 'lic20', 'arch2', 'hold2', 'auto2', 'selector', 'keep10', 'carry', 'arch3', 'mastery2', 'perks2', 'offline'] as HullId[],
+  },
 };

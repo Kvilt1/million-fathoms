@@ -69,6 +69,9 @@ export const PICK_GAP = 4000;
     the outranked line, the climb into the level bar and each level-up moment, plus the press gap. */
 /** A flotsam crate's 3-reel slot: how long the first reel spins, and how much later each next one stops. */
 export const CRATE = { spin: 700, stagger: 380 };
+/** The Auto-sounder: a roll starts every `every` ms (every `fast` ms with the faster auto from the Hull),
+    or `gap` ms after the last one ends if that's later. */
+export const AUTO = { every: 3000, fast: 1500, gap: 250 };
 
 export function descentRollMs(o: { speed: DSpeed; reels: number; tier: number; badges: number[]; outranked: boolean; events: string[]; winch: number; fires?: number; picks?: number; mullWindows?: number; mullsUsed?: number }) {
   const sp = o.speed, reel = REELS[sp], R = dReveal(sp), T = DESCENT[sp];

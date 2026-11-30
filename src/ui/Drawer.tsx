@@ -14,9 +14,10 @@ import { Box, Icon, Row, Outranked, cssVars } from './parts';
 import { PaneWinch } from './descent/WinchRoom';
 import { PaneRig } from './descent/Rig';
 import { PaneContracts } from './descent/Contracts';
-import { archive, stars, nextStar, masteryMult } from '../descent/perks';
+import { PaneHull } from './descent/Hull';
+import { archive, stars, nextStar, masteryMult, hitsOf } from '../descent/perks';
 
-const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', winch: 'Winch Room', rig: 'Rig', contracts: 'Contracts', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
+const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', winch: 'Winch Room', rig: 'Rig', contracts: 'Contracts', hull: 'Hull', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
 
 export function Drawer() {
   const { V } = useGame();
@@ -49,6 +50,7 @@ export function Drawer() {
             tab === 'winch' ? <PaneWinch /> :
             tab === 'rig' ? <PaneRig /> :
             tab === 'contracts' ? <PaneContracts /> :
+            tab === 'hull' ? <PaneHull /> :
             <PaneSettings confirm={confirm} setConfirm={setConfirm} confirmD={confirmD} setConfirmD={setConfirmD} />
           )}
         </div>
@@ -146,7 +148,7 @@ function PaneCodex({ f, set }: { f: CodexF; set: (p: Partial<CodexF>) => void })
             <div key={b.name} className={`card ${hits ? '' : 'locked'}${desc && !l ? ' unlic' : ''}`} style={cssVars({ '--c': TIERS[b.tier + 1].color })}>
               <Icon b={b} /><span className="nm">{b.name}</span><span className="ds">{b.desc}</span>
               <span className="ft"><span><b>{fmt(b.ep)}</b> EP{desc && <Trend name={b.name} d={d} />}</span><span>1 in {odds < 10 ? odds.toFixed(1) : fmt(odds)}</span><span>{hits ? fmt(hits) + '×' : 'Not found'}</span></span>
-              {desc && hits > 0 && <Mastery hits={hits} />}
+              {desc && hits > 0 && <Mastery hits={hitsOf(D.meta, b.name)} />}
               {buy}
             </div>
           );
@@ -251,6 +253,8 @@ function PaneHow() {
     <h3>Flotsam and tonics</h3><p>About one roll in 25 drops a crate. Press C to open it: a 3-reel slot lands on Salvage ($), Nodules (N), a Hold charge (H) or a tonic (T), and two or three of a kind pay more. Tonics last a number of rolls, never minutes, so they wait while you're away: Lucky Brine is Luck +1, Quick Tide plays at Turbo, and the Magnet doubles Salvage.</p>
     <h3>Contracts</h3><p>Three contracts run at once (press K): find a badge a few times, string together good rolls, earn some XP or Salvage. Each pays Nodules, a Hold charge or a tonic, and a new one arrives a few rolls after one finishes. A reroll costs 5 Salvage.</p>
     <h3>Sets, the Archive and mastery</h3><p>In Descent every finished set grants a perk forever, even after you Resurface: Lucky Sevens adds Luck, Periodic Table pays a Nodule more for every first find, and so on (see Sets). The Archive counts 1% for every badge you've ever found. Mastery counts lifetime hits: at 10, 50, 250 and 1,000 hits a licensed badge pays ×1.5, ×2, ×3 and ×5 XP, so the badges you see most keep getting better. The XP line's paid EP includes mastery; the EP counter never does.</p>
+    <h3>Resurface and the Hull</h3><p>When a dive slows down, Resurface (press U): depth, level, XP, Salvage, licences, the Winch Room and modules reset, and the dive's XP becomes Pressure, the cube root of its XP in millions. Every Pressure you've ever earned adds 2% to MULT for good, and Pressure you hold buys Hull nodes, kept forever: Fast and Turbo from the start, the Auto-sounder, Luck, licences and a module carried into the next dive, the Archivists (MULT ×(1 + Archive × k)), and starting deeper. The Hull's depth selector lets you roll at a shallower depth you've opened, where some badges are far more common.</p>
+    <h3>The Auto-sounder, time away and slack water</h3><p>The Auto-sounder (a Hull node) rolls on its own every 3 seconds; A turns it on and off. It plays fast, gives rolls of the tier you choose in the Hull the full show, queues level-up picks for later, and pauses while a panel is open. With offline sounding it keeps rolling while you're away, at half pace for up to 8 hours, and the Logbook says what it found. After 4 hours away, Hull or not, slack water doubles the XP of your next 100 rolls.</p>
     <h3>Near misses</h3><p>After a roll, one line may name the richest licensed Rare or better badge that a single changed digit would have paid, with its true EP: <i>1 digit from Palindrome (+50,025): 12_221</i>. It's an honest neighbour of your number, not a tease: every number stays equally likely.</p>
     <h3>Licences</h3><p>A dive starts with Even, Odd and the Single Digit family (Zero to Nine) licensed. Every other badge still triggers, lights its digits and counts toward your EP and tier, but shows as an <b>unknown signal</b> and pays no XP. Licence badges in the Badges tab with Salvage. Each licence costs more than the last (×1.25), and a badge your depth can't roll yet costs half. On average every badge pays about 100 EP a roll, so each licence is worth about the same; rare ones pay it all at once. A licensed badge outranked in its family by an unlicensed one pays nothing.</p>
     <h3>Salvage</h3><p>Every roll also pays Salvage: the square root of how many typical rolls it's worth, rounded up. A typical roll pays 1, a roll worth 100 typical ones pays 10. Spend it in the Winch Room on Ballast Tanks (MULT), Salvage Nets, the Winch (a faster reveal; level 5 unlocks Fast and level 10 Turbo) and Sonar (Luck).</p>
@@ -297,7 +301,7 @@ function PaneSettings({ confirm, setConfirm, confirmD, setConfirmD }: { confirm:
 function PaneLevels() {
   const { D } = useGame();
   const [rep, setRep] = useState<ReturnType<typeof botReport> | null>(null), [busy, setBusy] = useState(false);
-  const run = () => { setBusy(true); setTimeout(() => { setRep(botReport([1, 2, 3, 4, 5], 240)); setBusy(false); }, 20); };
+  const run = () => { setBusy(true); setTimeout(() => { setRep(botReport([1, 2, 3, 4, 5], 240, 6)); setBusy(false); }, 20); };
   return <>
     <p>Dev only. Pacing lives in <b>src/descent/pacing.ts</b>: level requirement = {fmt(PACING.levelBase)} × {PACING.levelGrowth}^(level − 1) XP, rounded to {PACING.sigFigs} figures. The pacing bot plays the real rules at the fastest unlocked speed, buying the cheapest upgrade it can, and times each roll with the real reveal timings (npm run sim:descent prints the same report).</p>
     <h3>Per depth</h3>

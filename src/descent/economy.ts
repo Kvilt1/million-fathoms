@@ -1,7 +1,7 @@
 /* Descent's economy: Salvage, the Winch Room, Luck and unlocked speeds. Pure: reads and changes a DSave. */
 import { PACING } from './pacing';
 import { STATS, BADGES_AT, badgeAt } from './score';
-import { SHOP_IDS, type DSave, type DSpeed, type ShopId } from './state';
+import { SHOP_IDS, hullHas, type DSave, type DSpeed, type ShopId } from './state';
 import { perk } from './perks';
 
 const P = PACING;
@@ -43,7 +43,7 @@ export const isLicensed = (s: DSave, name: string) => s.run.licences.includes(na
 /** Salvage for a licence: base × growth^(bought this dive), halved for a badge your depth can't roll yet. */
 export function licenceCost(s: DSave, name: string) {
   const L = P.licences, deeper = badgeAt(name, s.run.depth).count === 0;
-  return Math.ceil(L.base * L.growth ** s.run.bought * (deeper ? L.deeper : 1) * (1 - perk(s.meta, 'licence')));
+  return Math.ceil(L.base * L.growth ** s.run.bought * (deeper ? L.deeper : 1) * (1 - perk(s.meta, 'licence') - (hullHas(s.meta, 'lic20') ? P.hull.licence : 0)));
 }
 export function buyLicence(s: DSave, name: string) {
   if (isLicensed(s, name) || !badgeAt(name, 1)) return false;
@@ -60,13 +60,13 @@ export function steadiestUnlicensed(s: DSave) {
 }
 
 /* ---------- Luck, the Winch and speeds ---------- */
-export const luckOf = (s: DSave) => Math.min(P.luck.max, P.luck.base + P.shop.sonar.per * s.run.shop.sonar + s.run.perks.luck + perk(s.meta, 'luck'));
+export const luckOf = (s: DSave) => Math.min(P.luck.max, P.luck.base + P.shop.sonar.per * s.run.shop.sonar + s.run.perks.luck + perk(s.meta, 'luck') + (hullHas(s.meta, 'luck') ? P.hull.luck : 0) + s.meta.carry);
 export const winchFactorAt = (lvl: number) => P.shop.winch.per ** lvl;
 export const winchFactor = (s: DSave) => winchFactorAt(s.run.shop.winch);
-/** Speeds the Winch has unlocked, slowest first. */
+/** Speeds the Winch (or the Hull) has unlocked, slowest first. */
 export function speedsOf(s: DSave): DSpeed[] {
-  const w = s.run.shop.winch;
-  return ['show', ...(w >= P.winch.fastAt ? ['fast' as const] : []), ...(w >= P.winch.turboAt ? ['turbo' as const] : [])];
+  const w = s.run.shop.winch, turbo = w >= P.winch.turboAt || hullHas(s.meta, 'turbo');
+  return ['show', ...(turbo || w >= P.winch.fastAt || hullHas(s.meta, 'fast') ? ['fast' as const] : []), ...(turbo ? ['turbo' as const] : [])];
 }
 /** The chosen speed if it's unlocked, else the fastest unlocked one below it. */
 export function speedOf(s: DSave): DSpeed {

@@ -12,6 +12,7 @@ import type { DSpeed } from '../game/timing';
 import { Row, Outranked, Ladder, Now, LevelBar, DepthLadder, Box, Logo, Clock, Hist } from './parts';
 import { DHud, XpLine, Near } from './descent/Hud';
 import { CrateModal, Drop } from './descent/Crate';
+import { LogbookModal } from './descent/Logbook';
 import { Drawer } from './Drawer';
 import { Finish } from './Finish';
 import { PickModal } from './descent/Pick';
@@ -19,7 +20,7 @@ import { PickModal } from './descent/Pick';
 const SPEEDS: [Speed, string][] = [['show', 'Normal'], ['fast', 'Fast']];
 const DSPEEDS: [DSpeed, string, string][] = [['show', 'Normal', ''], ['fast', 'Fast', 'w5'], ['turbo', 'Turbo', 'w10']];
 const MODES: [Mode, string][] = [['classic', 'Classic'], ['descent', 'Descent']];
-const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', contracts: 'Jobs', how: 'How', settings: 'Settings', levels: 'Levels' };
+const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', contracts: 'Jobs', hull: 'Hull', how: 'How', settings: 'Settings', levels: 'Levels' };
 
 export function App() {
   const { V, S, D } = useGame();
@@ -120,6 +121,7 @@ export function App() {
               {k === 'winch' && <em id="dockSalv">{fmtS(V.dh.salvage)}</em>}
               {k === 'rig' && <em id="dockRig">{V.dh.modules.length}/{V.dh.slots}</em>}
               {k === 'contracts' && <em id="dockJobs">{D.run.contracts.length}</em>}
+              {k === 'hull' && <em id="dockHull">{V.dh.gain > 0 ? `+${V.dh.gain}` : V.dh.pressure}</em>}
               {k === 'check' && <span className="lg"> a number</span>}
               {k === 'how' && <span className="lg"> it scores</span>}
             </button>
@@ -135,6 +137,7 @@ export function App() {
       <Finish />
       <PickModal />
       <CrateModal />
+      <LogbookModal />
       <Drop />
     </>
   );
