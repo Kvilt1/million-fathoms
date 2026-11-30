@@ -1,6 +1,6 @@
 /* Descent's economy: Salvage, the Winch Room, Luck and unlocked speeds. Pure: reads and changes a DSave. */
 import { PACING } from './pacing';
-import { STATS } from './score';
+import { STATS, BADGES_AT, badgeAt } from './score';
 import { SHOP_IDS, type DSave, type DSpeed, type ShopId } from './state';
 
 const P = PACING;
@@ -34,6 +34,27 @@ export function buyShop(s: DSave, id: ShopId) {
 }
 /** The cheapest upgrade you can afford right now, for the pacing bot. */
 export const cheapestShop = (s: DSave) => SHOP_IDS.filter(id => canBuy(s, id)).sort((a, b) => shopCost(a, s.run.shop[a]) - shopCost(b, s.run.shop[b]))[0] ?? null;
+
+/* ---------- Badge licences ---------- */
+export const isLicensed = (s: DSave, name: string) => s.run.licences.includes(name);
+/** Salvage for a licence: base × growth^(bought this dive), halved for a badge your depth can't roll yet. */
+export function licenceCost(s: DSave, name: string) {
+  const L = P.licences, deeper = badgeAt(name, s.run.depth).count === 0;
+  return Math.ceil(L.base * L.growth ** s.run.bought * (deeper ? L.deeper : 1));
+}
+export function buyLicence(s: DSave, name: string) {
+  if (isLicensed(s, name) || !badgeAt(name, 1)) return false;
+  const cost = licenceCost(s, name);
+  if (s.run.salvage + 1e-9 < cost) return false;
+  s.run.salvage = Math.max(0, s.run.salvage - cost); s.run.licences.push(name); s.run.bought++;
+  return true;
+}
+/** Grant a licence for free (picks, rewards). Doesn't raise the price of the next one. */
+export function grantLicence(s: DSave, name: string) { if (!isLicensed(s, name)) s.run.licences.push(name); }
+/** The steadiest unlicensed badge at your depth: the one that hits most often. The pacing bot buys these. */
+export function steadiestUnlicensed(s: DSave) {
+  return BADGES_AT[s.run.depth - 1].filter(b => b.count > 0 && !isLicensed(s, b.name)).sort((a, b) => b.count - a.count)[0]?.name ?? null;
+}
 
 /* ---------- Luck, the Winch and speeds ---------- */
 export const luckOf = (s: DSave) => Math.min(P.luck.max, P.luck.base + P.shop.sonar.per * s.run.shop.sonar);

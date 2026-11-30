@@ -38,9 +38,10 @@ export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', ch
 /** Drawer tabs per mode. Check is Classic's; Descent adds the dev Level table. */
 export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
 export type MetaView = { text: string } | { zone: string; fm: number; pct: number; depth?: number };
-export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string }
+/** A haul row. `unknown` (Descent) is a badge that triggered but isn't licensed, so it paid no XP. */
+export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string; unknown?: boolean }
 /** The badge being revealed right now, or the closing outranked line. */
-export type NowView = { key: number; b: Badge; isNew: boolean; style: HLStyle } | { key: number; outranked: Badge[] };
+export type NowView = { key: number; b: Badge; isNew: boolean; style: HLStyle; unknown?: boolean } | { key: number; outranked: Badge[] };
 export type FinishView = { r: Result };
 /** The Descent level bar as shown, which can lag the save while EP climbs in. `snap` skips the fill transition. */
 export interface LevelView { level: number; depth: number; have: number; need: number; maxed: boolean; snap: boolean }
@@ -59,7 +60,7 @@ export interface View {
 }
 export const V: View = {
   mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
-  dh: { salvage: 0, luck: 1, mult: 1 }, xpline: null, ghost: null,
+  dh: { salvage: 0, luck: 1, mult: 1, per: 1200 }, xpline: null, ghost: null,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',
@@ -80,7 +81,7 @@ export interface Stage {
   tweenEP: (to: number, ms: number) => void; setEP: (v: number) => void; setHex: (n: number | null) => void; scrambleHex: (size: number) => void;
   useFloors: (d: number) => void;
   celebrate: (r: Result, speed: RunSpeed) => void; showFinal: (r: Result) => void; mythicCard: (r: Result) => Promise<void>;
-  refreshStats: () => void; rows: (list: Badge[], isNew: (b: Badge) => boolean, animate: boolean) => HaulRow[]; nowKey: () => number;
+  refreshStats: () => void; rows: (list: Badge[], isNew: (b: Badge) => boolean, animate: boolean, unknown?: (b: Badge) => boolean) => HaulRow[]; nowKey: () => number;
 }
 
 /* ---------- Engines ---------- */
@@ -134,7 +135,8 @@ function tweenEP(to: number, ms: number) {
 const wait = (ms: number) => new Promise<void>(r => { const t = setTimeout(r, ms); G.wake = () => { clearTimeout(t); r(); }; });
 const bump = (id: string) => retrigger($(id), 'bump');
 let rowKey = 0;
-const rows = (list: Badge[], isNew: (b: Badge) => boolean, animate: boolean): HaulRow[] => list.map(b => ({ b, isNew: isNew(b), animate, key: `${b.name}#${rowKey++}` }));
+const rows = (list: Badge[], isNew: (b: Badge) => boolean, animate: boolean, unknown?: (b: Badge) => boolean): HaulRow[] =>
+  list.map(b => ({ b, isNew: isNew(b), animate, key: `${b.name}#${rowKey++}`, ...(unknown?.(b) ? { unknown: true } : {}) }));
 const byEpDesc = (r: Result) => r.paid.slice().sort((a, b) => b.ep - a.ep);
 
 function idleHaul() { V.haulTitle = 'Depth chart'; V.haulCount = 'EP needed'; V.haul = null; }
@@ -390,8 +392,8 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
   Object.assign(window, { MF: {
     play, scoreRoll, Sound, highlight, badgeMs, get state() { return S; }, get game() { return G; },
     descent: {
-      scoreAt, setMode, jump: Flow.jump, give: Flow.give, buy: Flow.buy, levels: TABLE,
-      get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; },
+      scoreAt, setMode, jump: Flow.jump, give: Flow.give, licence: Flow.licence, buy: Flow.buy, levels: TABLE,
+      get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; }, get last() { return Flow.last; },
     },
   } });
 }

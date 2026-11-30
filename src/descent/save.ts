@@ -5,6 +5,7 @@
 import { LEVELS, depthOf, gain } from './levels';
 import { PACING } from './pacing';
 import { freshSave, type DSave, type DLog, type DBest } from './state';
+import { BY_NAME } from '../game/score';
 
 export const DESCENT_KEY = 'million-fathoms-descent-v2';
 export const V1_KEY = 'million-fathoms-descent-v1';
@@ -53,6 +54,8 @@ export function parseDescent(raw: string | null): DSave {
     r.level = Math.min(LEVELS, Math.max(1, Math.floor(r.level))); r.depth = depthOf(r.level);
     r.xp = Math.floor(r.xp); r.rolls = Math.floor(r.rolls);
     for (const k of Object.keys(r.shop) as (keyof typeof r.shop)[]) r.shop[k] = Math.min(PACING.shop[k].max, Math.floor(r.shop[k]));
+    const rawLic = isObj(p.run) && Array.isArray(p.run.licences) ? p.run.licences : r.licences;
+    r.licences = [...new Set(rawLic.filter((n: unknown): n is string => typeof n === 'string' && BY_NAME.has(n)))]; r.bought = Math.floor(r.bought);
     m.log = m.log.filter(isLog).slice(0, 300).map(l => ({ ...l, x: typeof l.x === 'number' ? l.x : l.t }));
     m.best = Object.fromEntries(Object.entries(m.best).filter(([k, b]) => /^[1-6]$/.test(k) && isBest(b)));
     m.badges = Object.fromEntries(Object.entries(m.badges).filter(([, v]) => typeof v === 'number' && v > 0));

@@ -2,16 +2,16 @@
    paid. The rules live in the pure modules (sounding, settle, economy); this file only animates them.
    The controller hands over its engines and helpers once at start through `initFlow`, so nothing here
    imports the controller's values and there is no import cycle. */
-import { TIERS, BADGE_TIERS, fmt, fathoms, badgeColor, type Badge } from '../game/score';
+import { TIERS, BADGE_TIERS, BY_NAME, fmt, fathoms, badgeColor, type Badge } from '../game/score';
 import { highlight } from '../game/highlights';
 import { REELS, TENSE, DESCENT, dHold, dCount, dReveal, type DSpeed, type RunSpeed } from '../game/timing';
 import { scoreAt, tierAt, rollAt, reelsAt, sizeAt, opensAt, type DResult } from './score';
 import { TABLE, LEVELS, bar, maxed, leadU, type LevelEvent, type Progress } from './levels';
 import { loadDescent, saveDescent, saveDescentNow, migrated } from './save';
 import { freshSave, type DSave, type ShopId } from './state';
-import { buyShop, speedOf, speedsOf, winchFactor, luckOf } from './economy';
+import { buyShop, buyLicence, grantLicence, licenceCost, isLicensed, speedOf, speedsOf, winchFactor, luckOf, fmtS } from './economy';
 import { chooseNumber, type Dice, type Sounding } from './sounding';
-import { settleRoll, multOf, termsFor, type Breakdown } from './settle';
+import { settleRoll, multOf, termsFor, typicalXp, type Breakdown } from './settle';
 import type { Stage } from '../game/controller';
 
 /** Descent progress. Reassigned on a reset, so read it through this live binding. */
@@ -28,10 +28,10 @@ const u32 = new Uint32Array(1);
 const LIVE: Dice = { draw: rollAt, rng: () => { crypto.getRandomValues(u32); return u32[0] / 2 ** 32; } };
 
 /* ---------- The HUD: shown values, refreshed when the animation reaches them ---------- */
-export interface DHud { salvage: number; luck: number; mult: number }
+export interface DHud { salvage: number; luck: number; mult: number; /** XP of a typical roll now */ per: number }
 /** The last roll's XP line: paid EP × MULT = XP. */
 export interface XpLine { base: number; mult: number; xp: number }
-export function syncHud() { st.V.dh = { salvage: D.run.salvage, luck: luckOf(D), mult: multOf(termsFor(D)) }; }
+export function syncHud() { st.V.dh = { salvage: D.run.salvage, luck: luckOf(D), mult: multOf(termsFor(D)), per: typicalXp(D) }; }
 function showLvl(p: Progress, snap: boolean) { st.V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p), snap }; }
 const ghostLine = (s: Sounding) => s.ghosts.length ? `sonar kept ${fmt(s.n)} over ${s.ghosts.map(g => fmt(g.n)).join(', ')}` : null;
 const musicSpeed = (s: DSpeed) => s === 'show' ? 'show' as const : 'fast' as const;
@@ -39,6 +39,8 @@ const byEpDesc = (r: DResult) => r.paid.slice().sort((a, b) => b.ep - a.ep);
 
 /* ---------- The roll ---------- */
 let lastPress = 0;
+/** The last recorded roll's breakdown, for tests and dev. */
+export let last: Breakdown | null = null;
 /** Play a Descent roll. With `force`, that number is rolled instead of sounding one (tests, replays).
     A preview replays a number at `depth` without recording anything. */
 export async function play(force: number | null = null, { preview = false, depth = 0 } = {}) {
@@ -55,8 +57,10 @@ export async function play(force: number | null = null, { preview = false, depth
   const r = snd.r, n = snd.n;
   // Settle first, then animate what it paid. A replay settles a throwaway copy so its XP line still shows.
   const b = settleRoll(preview ? structuredClone(D) : D, r, { dt });
-  const top = d - 1, zoneOf = (running: number) => leadU(b.before.xp + (preview ? 0 : running * b.mult), d);
-  r.u = zoneOf(r.total); r.fm = Math.round(fathoms(r.u));
+  if (!preview) last = b;
+  // The lead sinks with the XP the roll pays, so unknown signals don't move it.
+  const top = d - 1, zoneOf = (paid: number) => leadU(b.before.xp + (preview ? 0 : paid * b.mult), d);
+  r.u = zoneOf(b.base); r.fm = Math.round(fathoms(r.u));
   V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip';
   st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
   V.haulTitle = preview ? 'Replay' : `Roll ${fmt(D.meta.rolls)}`; V.haulCount = '';
@@ -83,31 +87,36 @@ export async function play(force: number | null = null, { preview = false, depth
 }
 
 /* One badge at a time, cheapest first, each lighting the digits that earned it. Common badges flash by
-   (and cascade together at Turbo); the Winch shortens every hold. Skip ends it. */
-async function reveal(b: Breakdown, speed: DSpeed, zoneOf: (running: number) => number) {
+   (and cascade together at Turbo); the Winch shortens every hold. A licensed badge adds to the XP line;
+   an unknown signal still counts toward the truthful EP and the tier but pays nothing, so it flashes by
+   like a Common badge. Skip ends it. */
+async function reveal(b: Breakdown, speed: DSpeed, zoneOf: (paid: number) => number) {
   const { V, G, Reel, Scene, Sound, FX } = st, r = b.r;
   const R = dReveal(speed), show = speed === 'show', order = r.paid.slice().sort((a, c) => a.ep - c.ep);
-  const wf = winchFactor(D), commons = order.filter(x => x.tier === 0).length;
-  let running = 0, tierNow = 0, i = 0;
+  const held = (x: Badge) => b.lic.has(x.name) ? x.tier : 0, wf = winchFactor(D), commons = order.filter(x => held(x) === 0).length;
+  let running = 0, paid = 0, tierNow = 0, i = 0;
   if (R.lead && !G.skip) await st.wait(R.lead * wf);
   for (const badge of order) {
     if (G.skip) return;
-    running += badge.ep;
+    const lic = b.lic.has(badge.name);
+    running += badge.ep; if (lic) paid += badge.ep;
     const isNew = b.fresh.has(badge.name) && !G.preview, color = badgeColor(badge.ep), hl = highlight(badge.name, r.n);
-    V.now = { key: st.nowKey(), b: badge, isNew, style: hl.style };
-    V.haul = { rows: [...st.rows([badge], () => isNew, true), ...V.haul!.rows], outranked: [] }; st.emit();
-    const at = Reel.highlight(r.n, hl, color);
-    if (show) Sound.ping(i, badge.tier, zoneOf(running)); else if (i % 2 === 0) Sound.blip(badge.tier);
-    Scene.sink(zoneOf(running), show ? 4 + badge.tier : 12);
-    st.tweenEP(running, dCount(speed, badge.tier, wf));
+    V.now = { key: st.nowKey(), b: badge, isNew, style: hl.style, ...(lic ? {} : { unknown: true }) };
+    V.haul = { rows: [...st.rows([badge], () => isNew, true, () => !lic), ...V.haul!.rows], outranked: [] };
+    V.xpline = { base: paid, mult: b.mult, xp: Math.round(paid * b.mult) }; st.emit();
+    const at = Reel.highlight(r.n, hl, lic ? color : 'var(--dim)');
+    if (!lic) { if (show || i % 2 === 0) Sound.blip(0); }
+    else if (show) Sound.ping(i, badge.tier, zoneOf(paid)); else if (i % 2 === 0) Sound.blip(badge.tier);
+    Scene.sink(zoneOf(paid), show ? 4 + badge.tier : 12);
+    st.tweenEP(running, dCount(speed, held(badge), wf));
     const t = tierAt(running, r.d);
     if (t > tierNow) {
       tierNow = t; st.setTier(TIERS[t].color); Reel.tint(TIERS[t].color); Scene.tierNow = t;
       if (t >= 2 && show) { Scene.ping(); Sound.sonar(zoneOf(running), t); st.flashText(TIERS[t].name, TIERS[t].color); }
     }
-    if (show && badge.tier >= 2) { FX.burst(at.x, at.y, color, 8 + badge.tier * 6, 2 + badge.tier); st.shake(badge.tier * 1.1, 200); }
+    if (show && lic && badge.tier >= 2) { FX.burst(at.x, at.y, color, 8 + badge.tier * 6, 2 + badge.tier); st.shake(badge.tier * 1.1, 200); }
     i++;
-    await st.wait(dHold(speed, badge.tier, wf, commons));
+    await st.wait(dHold(speed, held(badge), wf, commons));
   }
   if (r.outranked.length && !G.skip) {
     Reel.highlight(r.n, null); V.now = { key: st.nowKey(), outranked: r.outranked }; st.emit();
@@ -118,7 +127,7 @@ async function reveal(b: Breakdown, speed: DSpeed, zoneOf: (running: number) => 
 async function finish(b: Breakdown, speed: RunSpeed, preview: boolean) {
   const { V, G, Scene, Sound } = st, r = b.r, instant = speed === 'instant';
   if (!instant) Sound.music?.cue({ type: 'result', tier: r.tier, u: r.u, best: !preview && b.best, fresh: preview ? 0 : b.fresh.size, sets: preview ? 0 : b.doneSets.length, firstTier: false, speed: musicSpeed(speed), preview });
-  V.haul = { rows: st.rows(byEpDesc(r), x => !preview && b.fresh.has(x.name), false), outranked: r.outranked };
+  V.haul = { rows: st.rows(byEpDesc(r), x => !preview && b.fresh.has(x.name), false, x => !b.lic.has(x.name)), outranked: r.outranked };
   Scene.sink(r.u, instant ? 30 : 5);
   st.tweenEP(r.total, instant || G.skip ? 0 : 120);
   st.showFinal(r); st.celebrate(r, speed);
@@ -204,7 +213,7 @@ export function rest() {
     st.useFloors(r.d);
     Reel.setNow(r.n); st.setHex(r.n); st.setEP(r.total); Scene.sink(r.u, 8); st.showFinal(r);
     V.haulTitle = 'Last roll';
-    V.haul = { rows: st.rows(byEpDesc(r), () => false, false), outranked: r.outranked };
+    V.haul = { rows: st.rows(byEpDesc(r), () => false, false, x => !isLicensed(D, x.name)), outranked: r.outranked };
   } else {
     st.useFloors(D.run.depth);
     Reel.setNow(0); Reel.allOff(); st.setHex(null); st.setEP(0); Scene.sink(leadU(D.run.xp, D.run.depth), 8);
@@ -219,6 +228,17 @@ export function rest() {
 export function buy(id: ShopId) {
   if (st.G.busy || !buyShop(D, id)) return false;
   st.Sound.ui(); syncHud(); saveD(); st.emit();
+  return true;
+}
+/** Buy a badge's licence, so it pays XP from the next roll on. */
+export function licence(name: string) {
+  if (st.G.busy) return false;
+  const cost = licenceCost(D, name);
+  if (!buyLicence(D, name)) { if (!isLicensed(D, name)) st.toast(`${name}: a licence costs ${fmtS(cost)} Salvage`); st.emit(); return false; }
+  st.Sound.ui(); st.toast(`Licensed: ${name}. It pays XP from your next roll`);
+  syncHud(); saveD();
+  if (st.V.mode === 'descent') rest();
+  st.emit();
   return true;
 }
 /** Pick a Descent speed; one the Winch hasn't unlocked yet is refused. */
@@ -243,8 +263,9 @@ export function jump(level: number, into = 0) {
   st.emit();
 }
 /** Dev and tests: hand out currencies and upgrades. */
-export function give(o: { salvage?: number; pressure?: number; shop?: Partial<Record<ShopId, number>> }) {
+export function give(o: { salvage?: number; pressure?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all' }) {
   if (o.salvage) D.run.salvage += o.salvage;
+  if (o.licences) (o.licences === 'all' ? [...BY_NAME.keys()] : o.licences).forEach(n => BY_NAME.has(n) && grantLicence(D, n));
   if (o.pressure) { D.meta.pressure += o.pressure; D.meta.pressureEarned += o.pressure; }
   if (o.shop) Object.assign(D.run.shop, o.shop);
   saveDescentNow(D); syncHud();

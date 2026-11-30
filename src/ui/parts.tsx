@@ -3,7 +3,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { TIERS, badgeColor, compact, fmt, type Badge } from '../game/score';
 import { GLYPHS, glyphId } from '../game/glyphs';
 import { useGame, type HaulRow, type NowView } from '../game/controller';
-import { reelsAt, sizeAt, opensAt, STATS } from '../descent/score';
+import { reelsAt, sizeAt, opensAt } from '../descent/score';
 import { TABLE, LEVELS } from '../descent/levels';
 import { PACING } from '../descent/pacing';
 import { banner } from './ascii';
@@ -64,6 +64,13 @@ export function Hist({ log }: { log: { k: number }[] }) {
 
 export function Row({ row }: { row: HaulRow }) {
   const { b, isNew, animate } = row;
+  if (row.unknown) return (
+    <li className={`row unk ${animate ? 'in' : ''}`} style={cssVars({ '--c': badgeColor(b.ep) })} data-unknown={b.name}>
+      <Icon b={b} />
+      <span className="nm"><span className="ld"><span className="sig">??<span className="sig-l"> UNKNOWN SIGNAL</span></span><span>{b.name}</span>{isNew && <span className="new">New</span>}<i aria-hidden="true" /></span><span className="ds">Unlicensed: no XP. A licence pays +{fmt(b.ep)} EP here.</span></span>
+      <span className="pts">+0</span>
+    </li>
+  );
   return (
     <li className={`row ${b.ep >= 10000 ? 'big' : ''} ${animate ? 'in' : ''}`} style={cssVars({ '--c': badgeColor(b.ep) })}>
       <Icon b={b} />
@@ -99,6 +106,12 @@ export function Now({ now }: { now: NowView }) {
     </div>
   );
   const { b, isNew, style } = now, note = STYLE_NOTE[style];
+  if (now.unknown) return (
+    <div className="now unk" id="now" style={cssVars({ '--c': badgeColor(b.ep) })}>
+      <div className="now-name"><Icon b={b} /><span className="nm">?? {b.name}</span>{isNew && <span className="new">New</span>}<span className="now-ep">+0</span></div>
+      <div className="now-desc">Unknown signal: not licensed, so no XP. Licensed: +{fmt(b.ep)} EP</div>
+    </div>
+  );
   return (
     <div className="now" id="now" style={cssVars({ '--c': badgeColor(b.ep) })}>
       <div className="now-name"><Icon b={b} /><span className="nm">{b.name}</span>{isNew && <span className="new">New</span>}<span className="now-ep">+{fmt(b.ep)}</span></div>
@@ -117,15 +130,15 @@ export function LevelBar() {
         <b>Lv {l.level}</b> · Depth {l.depth} · {l.maxed ? <span>Max</span> : <span>{fmt(l.have)} / {fmt(l.need)} XP</span>}
       </div>
       <div className="lvl-bar"><i className={l.snap ? 'snap' : ''} style={{ width: `${100 * l.have / l.need}%` }} /></div>
-      <div className="lvl-sub" id="lvlSub">{levelTeaser(l, V.dh.mult)}</div>
+      <div className="lvl-sub" id="lvlSub">{levelTeaser(l, V.dh.per)}</div>
       {V.gain && <span key={V.gain.key} className="lvl-gain" aria-hidden="true">+{fmt(V.gain.xp)} XP</span>}
     </div>
   );
 }
-/** Under the bar: the rolls left at a typical roll (the depth's median EP × MULT), and what the next reel opens. */
-function levelTeaser(l: { level: number; depth: number; have: number; need: number; maxed: boolean }, mult: number) {
+/** Under the bar: the rolls left at a typical roll (your recent XP per roll), and what the next reel opens. */
+function levelTeaser(l: { level: number; depth: number; have: number; need: number; maxed: boolean }, per: number) {
   if (l.maxed) return 'Max level. Resurface is coming.';
-  const per = STATS[l.depth - 1].median * mult, left = Math.max(1, Math.ceil((l.need - l.have) / per));
+  const left = Math.max(1, Math.ceil((l.need - l.have) / Math.max(1, per)));
   const parts = [`~${fmt(left)} roll${left === 1 ? '' : 's'} to Lv ${l.level + 1 > LEVELS ? 'max' : l.level + 1}`];
   if (l.depth < PACING.maxDepth) {
     const levels = l.depth * PACING.levelsPerDepth - l.level + 1;

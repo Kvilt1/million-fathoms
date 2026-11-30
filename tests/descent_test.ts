@@ -15,7 +15,7 @@ import { TABLE, LEVELS, gain, depthOf, bar, maxed, leadU } from '../src/descent/
 import { PACING } from '../src/descent/pacing';
 import { parseDescent, serializeDescent, loadDescent, saveDescentNow, migrateV1, pressureFor, DESCENT_KEY, V1_KEY, loadMode, saveMode } from '../src/descent/save';
 import { freshSave } from '../src/descent/state';
-import { salvageBase, shopCost, buyShop, luckOf, speedsOf, speedOf, winchFactor } from '../src/descent/economy';
+import { salvageBase, shopCost, buyShop, luckOf, speedsOf, speedOf, winchFactor, licenceCost, buyLicence, grantLicence, isLicensed, steadiestUnlicensed } from '../src/descent/economy';
 import { chooseNumber, seededDice, soundings, seeded } from '../src/descent/sounding';
 import { settleRoll, multOf, termsFor } from '../src/descent/settle';
 import { runBot } from '../src/descent/bot';
@@ -117,6 +117,17 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(dHold('turbo', 0, 1, 8) === 10 && dHold('show', 1, .5) === 500, 'Turbo shares one 80 ms cascade between Common badges; the Winch scales holds');
   s.run.shop.sonar = 3; ok(Math.abs(luckOf(s) - 1.3) < 1e-9, 'Sonar adds 0.1 Luck a level');
 }
+/* ---------- Licences ---------- */
+{
+  const s = freshSave();
+  ok(['Even', 'Odd', 'Single Digit', 'Zero', 'Nine'].every(n => isLicensed(s, n)) && s.run.licences.length === 13 && s.run.bought === 0, 'a dive starts with Even, Odd and the Single Digit family (Zero to Nine) licensed');
+  ok(licenceCost(s, 'Palindrome') === 10 && licenceCost(s, 'Pair') === 5, 'a licence costs 10 Salvage, and a badge depth 1 can\'t roll (Pair) half');
+  ok(!buyLicence(s, 'Palindrome') && !isLicensed(s, 'Palindrome'), 'no licence on credit');
+  s.run.salvage = 30;
+  ok(buyLicence(s, 'Palindrome') && isLicensed(s, 'Palindrome') && s.run.salvage === 20 && licenceCost(s, 'Flush') === 13 && !buyLicence(s, 'Palindrome') && !buyLicence(s, 'Not a badge'), 'buying spends Salvage, the next costs ×1.25, and a badge is licensed once');
+  grantLicence(s, 'Flush'); ok(isLicensed(s, 'Flush') && s.run.bought === 1, 'a granted licence is free and doesn\'t raise the price');
+  ok(['Heterogeneous', 'Feather', 'Void'].includes(steadiestUnlicensed(s)!), `the bot licenses the steadiest badge first (${steadiestUnlicensed(s)})`);
+}
 /* ---------- Luck ---------- */
 {
   const rng = seeded(7); let two = 0; for (let i = 0; i < 20000; i++) if (soundings(1.5, rng) === 2) two++;
@@ -132,14 +143,24 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
 /* ---------- Settling a roll ---------- */
 {
   const s = freshSave(), r = scoreAt(7, 1);
-  const b = settleRoll(s, r, { dt: 5 });
-  ok(b.base === r.total && b.mult === 1 && b.xp === r.total && s.run.xp === r.total && s.meta.rolls === 1 && s.run.rolls === 1, `a roll pays its EP as XP at MULT 1 (${r.total})`);
+  const b = settleRoll(s, r, { dt: 5 }), ep = (nm: string) => r.paid.find(x => x.name === nm)!.ep;
+  ok(b.base === ep('Odd') + ep('Seven') && [...b.lic].sort().join() === 'Odd,Seven' && r.total > b.base, `only licensed badges pay: 7 at depth 1 is ${r.total} EP, ${b.base} of it licensed (Odd and Seven)`);
+  ok(b.mult === 1 && b.xp === b.base && s.run.xp === b.xp && s.meta.rolls === 1 && s.run.rolls === 1, `a roll pays its licensed EP as XP at MULT 1 (${b.xp})`);
+  // a licensed badge outranked by an unlicensed one in its family pays nothing
+  let n = 0; while (!scoreAt(n, 3).outranked.length) n++;
+  const ro = scoreAt(n, 3), lo = freshSave(); lo.run.licences = [ro.outranked[0].name];
+  const bo = settleRoll(lo, ro, { dt: 0 });
+  ok(bo.base === 0 && bo.xp === 0 && !bo.lic.size && bo.salvage >= 1, `${ro.outranked[0].name} on ${n} is outranked in its family, so licensing it pays nothing (Salvage still does)`);
+  const all = freshSave(); all.run.licences = BADGES_AT[0].map(x => x.name);
+  ok(settleRoll(all, scoreAt(7, 1), { dt: 0 }).base === r.total, 'with every badge licensed, XP is the full EP');
+  s.run.licences = BADGES_AT[0].map(x => x.name);
   ok(b.salvage === salvageBase(r.total, 1) && s.run.salvage === b.salvage && s.meta.log[0].x === b.xp && s.meta.badges['Single Digit'] === 1 && b.fresh.has('Single Digit'), 'it pays Salvage, logs the XP and records badges');
   s.run.shop.ballast = 5; s.meta.pressureEarned = 10;
   ok(Math.abs(multOf(termsFor(s)) - 1.5 * 1.2) < 1e-9, 'MULT = (1 + 0.1 × Ballast) × (1 + 0.02 × Pressure)');
   const b2 = settleRoll(s, scoreAt(7, 1), { dt: 1 });
   ok(b2.xp === Math.round(r.total * 1.8) && !b2.fresh.size && s.run.play === 6, 'XP is EP × MULT, and play time adds up');
-  const big = freshSave(); const g = settleRoll(big, { ...scoreAt(777, 3), total: TABLE[6].start + 5, d: 1 } as ReturnType<typeof scoreAt>, { dt: 0 });
+  const huge = scoreAt(7, 1), one = { ...huge.paid.find(x => x.name === 'Seven')!, ep: TABLE[6].start + 5 };
+  const big = freshSave(); const g = settleRoll(big, { ...huge, paid: [one], total: one.ep } as ReturnType<typeof scoreAt>, { dt: 0 });
   ok(g.events.map(e => e.type).join() === 'level,level,level,level,digit,level' && big.run.depth === 2, 'a huge roll chains level-ups through a digit-up');
 }
 /* ---------- Roll timing for the bot ---------- */
@@ -152,7 +173,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
 {
   const t = Date.now(), a = runBot({ seed: 1, minutes: 30 }), b = runBot({ seed: 1, minutes: 30 });
   ok(JSON.stringify(a.at) === JSON.stringify(b.at) && a.rolls === b.rolls, `the bot is repeatable (${a.rolls} rolls in 30 minutes of play, ${Date.now() - t} ms)`);
-  ok(a.levelAt[2] !== null && a.levelAt[2]! < 5 && a.at['first upgrade'] < 5, `the bot levels up and buys early (Lv 2 at ${a.levelAt[2]!.toFixed(1)} min)`);
+  ok(a.levelAt[2] !== null && a.levelAt[2]! < 5 && a.at['first licence'] < 2 && a.at['first upgrade'] < 10, `the bot levels up and buys early (first licence at ${a.at['first licence'].toFixed(1)} min, Lv 2 at ${a.levelAt[2]!.toFixed(1)} min)`);
 }
 
 /* ---------- Save and load ---------- */
@@ -161,7 +182,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
   ok(JSON.stringify(loadDescent()) === JSON.stringify(freshSave()), 'no save: a fresh dive at depth 1, level 1');
   const s = freshSave();
-  Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0 } });
+  Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0 }, licences: ['Even', 'Odd', 'Single Digit', 'Pair', 'Palindrome', 'Flush'], bought: 3 });
   Object.assign(s.meta, { rolls: 321, life: 999, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1, x: 12000 }], pressure: 2, pressureEarned: 5 });
   s.opts.speed = 'fast';
   saveDescentNow(s);
@@ -170,6 +191,8 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(serializeDescent(parseDescent(serializeDescent(s))) === serializeDescent(s), 'parse and serialize are inverse');
   const bad = parseDescent(JSON.stringify({ run: { level: 99, depth: 1, xp: -5, rolls: 'x', shop: { winch: 50 } }, opts: { speed: 'warp' }, meta: { best: { '9': { n: 1, total: 1, tier: 1 } }, log: [{ n: 1 }] } }));
   ok(bad.run.level === 30 && bad.run.depth === 6 && bad.run.xp === 0 && bad.run.rolls === 0 && bad.run.shop.winch === 10 && bad.opts.speed === 'show' && !Object.keys(bad.meta.best).length && !bad.meta.log.length, 'bad values are repaired, depth follows level');
+  const lic = parseDescent(JSON.stringify({ run: { licences: ['Pair', 'Pair', 'Nope', 7, 'Flush'] } }));
+  ok(lic.run.licences.join() === 'Pair,Flush' && parseDescent(JSON.stringify({ run: {} })).run.licences.length === 13, 'licences repair: unknown names and repeats dropped; a save without them starts with the starter set');
   const behind = parseDescent(JSON.stringify({ ...s, run: { ...s.run, level: 1, depth: 1, xp: TABLE[7].start } }));
   ok(behind.run.level === 8 && behind.run.depth === 2, 'a level the XP already passed is caught up on load');
   ok(parseDescent('not json').run.level === 1 && parseDescent(null).run.xp === 0, 'unreadable saves start fresh');

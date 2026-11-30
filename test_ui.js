@@ -220,6 +220,15 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.screenshot({ path: `${OUT}/d1b-winch.png` });
   expect(w0.items === 4 && w1.lvl === 1 && w1.salv === w0.salv - 15 && w1.mult === 'mult ×1.10', `Winch Room: Ballast Tanks costs 15 Salvage and lifts MULT (${w1.mult})`);
   await dp.keyboard.press('Escape');
+  // licences: an unlicensed badge pays no XP until it's licensed in the codex
+  await dp.click('[data-open=codex]'); await dp.waitForTimeout(250);
+  const c0 = await dp.evaluate(() => ({ chip: document.querySelector('[data-own=unlicensed]').textContent, btn: document.querySelector('[data-licence="Palindrome"]')?.textContent, salv: MF.descent.state.run.salvage }));
+  await dp.click('[data-licence="Palindrome"]'); await dp.waitForTimeout(80);
+  const c1 = await dp.evaluate(() => ({ chip: document.querySelector('[data-own=unlicensed]').textContent, on: !!document.querySelector('[data-licensed="Palindrome"]'), salv: MF.descent.state.run.salvage, lic: MF.descent.state.run.licences.includes('Palindrome') }));
+  const digits = t => +t.replace(/\D/g, '');
+  await dp.screenshot({ path: `${OUT}/d1c-licence.png` });
+  expect(c0.btn === 'Licence · 10' && c1.lic && c1.on && c1.salv === c0.salv - 10 && digits(c1.chip) === digits(c0.chip) - 1, `codex: licensing Palindrome costs 10 Salvage ("${c0.chip}" to "${c1.chip}")`);
+  await dp.keyboard.press('Escape');
   await dp.evaluate(() => MF.descent.give({ shop: { ballast: 0, winch: 10 } }));
   await dp.click('[data-speed=fast]');
   await dp.keyboard.press('Space'); await dp.waitForTimeout(250);
@@ -228,14 +237,18 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   const d1 = await dp.evaluate(() => ({ d: MF.descent.state, classic: MF.state.rolls, ep: document.getElementById('ep').textContent, xpline: document.getElementById('xpline').textContent, n: +[...document.querySelectorAll('.reel .strip')].map(s => Math.round(-parseFloat(s.style.transform.split(',')[1]) / document.querySelector('.reel').offsetHeight) % 10).join('') }));
   const r1 = await dp.evaluate(n => MF.descent.scoreAt(n, 1), d1.n);
   const t1 = r1.total.toLocaleString('en-US');
-  expect(d1.d.meta.rolls === 1 && d1.d.run.xp === r1.total && d1.ep.startsWith(t1) && d1.classic === 0, `a Descent roll at depth 1 (${d1.n}: ${r1.total} EP) adds XP, not Classic rolls`);
-  expect(d1.xpline === `paid ${t1} EP × 1.00 = ${t1} XP` && d1.d.run.salvage >= 1, `the XP line reads "${d1.xpline}" and the roll paid Salvage`);
-  expect((await lvlText(dp)).includes(`${t1} / `), 'the level bar fills with the roll\'s XP');
+  const b1 = await dp.evaluate(() => { const b = MF.descent.last; return { base: b.base, xp: b.xp, lic: [...b.lic], paid: b.r.paid.length }; });
+  const u1 = await dp.evaluate(() => ({ rows: document.querySelectorAll('#haul .row.unk').length, sig: document.querySelector('#haul .row.unk .sig')?.textContent }));
+  const x1 = b1.xp.toLocaleString('en-US');
+  expect(d1.d.meta.rolls === 1 && d1.d.run.xp === b1.xp && d1.ep.startsWith(t1) && d1.classic === 0, `a Descent roll at depth 1 (${d1.n}: ${r1.total} EP, ${b1.xp} XP) adds XP, not Classic rolls`);
+  expect(d1.xpline === `paid ${b1.base.toLocaleString('en-US')} EP × 1.00 = ${x1} XP` && b1.base < r1.total && b1.lic.includes('Palindrome') && d1.d.run.salvage >= 1, `the XP line counts licensed badges only: "${d1.xpline}" of ${t1} EP, and the roll paid Salvage`);
+  expect(u1.rows === b1.paid - b1.lic.length && u1.rows > 0 && u1.sig === '?? UNKNOWN SIGNAL', `${u1.rows} unlicensed badges show as unknown signals`);
+  expect((await lvlText(dp)).includes(`${x1} / `), 'the level bar fills with the roll\'s XP');
   await dp.click('[data-open=log]'); await dp.waitForTimeout(200);
   expect(await dp.evaluate(n => document.querySelectorAll('#dLog tbody tr').length === 1 && document.querySelector('#dLog tbody tr').dataset.n === String(n), d1.n) && await dp.isVisible('#hist'), 'Descent Log lists the roll, and the hist strip shows');
   await dp.keyboard.press('Escape');
   // highlights line up with the unpadded string: 42 at depth 3 shows as 042, and the 4 is reel 1
-  await dp.evaluate(() => MF.descent.jump(11)); await dp.waitForTimeout(100);
+  await dp.evaluate(() => { MF.descent.give({ licences: 'all' }); MF.descent.jump(11); }); await dp.waitForTimeout(100);
   expect(await reelCount(dp) === 3, 'level 11 is depth 3 with three reels');
   await dp.click('[data-speed=show]');
   await watchReveal(dp);
@@ -281,7 +294,7 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.click('#dWipe'); await dp.waitForTimeout(150); await dp.keyboard.press('Escape');
   const wiped = await dp.evaluate(() => ({ d: MF.descent.state }));
   wiped.classic = await classicProgress(dp);
-  expect(wiped.d.run.level === 1 && wiped.d.run.xp === 0 && wiped.d.meta.rolls === 0 && wiped.d.run.shop.winch === 0 && await reelCount(dp) === 1, 'Reset Descent: back to one reel at level 1');
+  expect(wiped.d.run.level === 1 && wiped.d.run.xp === 0 && wiped.d.meta.rolls === 0 && wiped.d.run.shop.winch === 0 && wiped.d.run.licences.length === 13 && await reelCount(dp) === 1, 'Reset Descent: back to one reel at level 1 with the starter licences');
   expect(wiped.classic === classicBefore && await dp.evaluate(() => { const c = JSON.parse(localStorage.getItem('million-fathoms-v1') || '{"rolls":0}'); return c.rolls === 0 && !c.log?.length; }), 'Descent rolls and Reset Descent leave Classic progress alone');
   await dp.click('[data-mode=classic]'); await dp.waitForTimeout(200);
   expect(await reelCount(dp) === 7 && await dp.isVisible('#sRolls') && !(await dp.$('#lvl')), 'switching back to Classic restores seven reels and Classic stats');

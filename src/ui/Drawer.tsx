@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ALL_BADGES, BADGE_TIERS, BY_NAME, TIERS, MAX_ROLL, ROLLS, fmt, pctText, randomRoll, scoreRoll } from '../game/score';
 import { SETS, setDone } from '../game/sets';
 import {
-  useGame, closeDrawer, setTab, setCheck, watch, setOpt, wipe, tabsFor, Sound, type Tab,
+  useGame, G, closeDrawer, setTab, setCheck, watch, setOpt, wipe, tabsFor, Sound, type Tab,
 } from '../game/controller';
-import { wipe as wipeDescent } from '../descent/flow';
+import { wipe as wipeDescent, licence } from '../descent/flow';
+import { isLicensed, licenceCost, fmtS } from '../descent/economy';
 import { BADGES_AT, STATS, FLOORS, firstDepth, trend, badgeAt, sizeAt } from '../descent/score';
 import { TABLE } from '../descent/levels';
 import { PACING } from '../descent/pacing';
@@ -97,20 +98,22 @@ function PaneCodex({ f, set }: { f: CodexF; set: (p: Partial<CodexF>) => void })
   const { S, D, V } = useGame();
   const desc = V.mode === 'descent', d = D.run.depth, have = desc ? D.meta.badges : S.badges;
   const base = desc ? BADGES_AT[d - 1] : ALL_BADGES, size = desc ? sizeAt(d) : ROLLS;
+  const lic = (name: string) => desc && isLicensed(D, name), unlicensed = desc ? base.filter(b => b.count > 0 && !lic(b.name)).length : 0;
   const possible = base.filter(b => b.count > 0).length, deeper = base.length - possible;
   const found = base.filter(b => have[b.name]).length, q = f.q.trim().toLowerCase();
-  const own = !desc && f.own === 'deeper' ? 'all' : f.own;
+  const own = !desc && (f.own === 'deeper' || f.own === 'unlicensed') ? 'all' : f.own;
   const list = base.filter(b => (f.tierF === 'all' || (b.count > 0 && b.tier === +f.tierF))
-    && (own === 'all' || (own === 'deeper' ? !b.count : b.count > 0 && (own === 'found') === !!have[b.name]))
+    && (own === 'all' || (own === 'deeper' ? !b.count : own === 'unlicensed' ? b.count > 0 && !lic(b.name) : b.count > 0 && (own === 'found') === !!have[b.name]))
     && (!q || (b.name + ' ' + b.desc).toLowerCase().includes(q)))
     .sort((a, b) => (+!a.count - +!b.count) || (a.count ? a.ep - b.ep : firstDepth(a.name) - firstDepth(b.name)));
   return <>
-    {desc && <p id="cDepth">Values at <b>depth {d}</b>, rolling 0 to {fmt(size - 1)}. {d > 1 ? 'Arrows compare with depth ' + (d - 1) + '.' : ''}</p>}
+    {desc && <p id="cDepth">Values at <b>depth {d}</b>, rolling 0 to {fmt(size - 1)}. {d > 1 ? 'Arrows compare with depth ' + (d - 1) + '. ' : ''}Only licensed badges pay XP. You hold <b id="cSalv">{fmtS(D.run.salvage)}</b> Salvage; the next licence costs {fmtS(licenceCost(D, base.find(b => b.count > 0)!.name))}, half that for a deeper badge.</p>}
     <div className="filters">
       <input className="search" id="cSearch" placeholder="Search 233 badges" aria-label="Search badges" value={f.q} onChange={e => set({ q: e.target.value })} />
       <button className="chip" data-own="all" aria-pressed={own === 'all'} onClick={() => set({ own: 'all' })}>All</button>
       <button className="chip" data-own="found" aria-pressed={own === 'found'} onClick={() => set({ own: 'found' })}>Found {found}</button>
       <button className="chip" data-own="missing" aria-pressed={own === 'missing'} onClick={() => set({ own: 'missing' })}>Missing {possible - found}</button>
+      {desc && <button className="chip" data-own="unlicensed" aria-pressed={own === 'unlicensed'} onClick={() => set({ own: 'unlicensed' })}>Unlicensed {unlicensed}</button>}
       {desc && <button className="chip" data-own="deeper" aria-pressed={own === 'deeper'} onClick={() => set({ own: 'deeper' })}>Deeper {deeper}</button>}
     </div>
     <div className="filters">
@@ -120,18 +123,25 @@ function PaneCodex({ f, set }: { f: CodexF; set: (p: Partial<CodexF>) => void })
     <div id="cGrid">
       {!list.length ? <p className="empty">No badges match. Clear the search or pick another filter.</p> : (
         <div className="grid">{list.map(b => {
-          const hits = have[b.name] || 0;
+          const hits = have[b.name] || 0, l = lic(b.name);
+          // Descent: a licence button on every unlicensed card, deeper ones at half price.
+          const buy = desc && (l ? <span className="lic on" data-licensed={b.name}>[licensed]</span> : (() => {
+            const cost = licenceCost(D, b.name), ok = D.run.salvage + 1e-9 >= cost;
+            return <button className="btn ghost lic" data-licence={b.name} disabled={!ok || G.busy} onClick={() => licence(b.name)}>Licence · {fmtS(cost)}</button>;
+          })());
           if (!b.count) return (
-            <div key={b.name} className="card locked deeper" data-deeper={firstDepth(b.name)}>
+            <div key={b.name} className={`card locked deeper${l ? ' licd' : ''}`} data-deeper={firstDepth(b.name)}>
               <Icon b={b} /><span className="nm">{b.name}</span><span className="ds">{b.desc}</span>
               <span className="ft"><span><b>Deeper</b></span><span>Opens at depth {firstDepth(b.name)}</span></span>
+              {buy}
             </div>
           );
           const odds = size / b.count;
           return (
-            <div key={b.name} className={`card ${hits ? '' : 'locked'}`} style={cssVars({ '--c': TIERS[b.tier + 1].color })}>
+            <div key={b.name} className={`card ${hits ? '' : 'locked'}${desc && !l ? ' unlic' : ''}`} style={cssVars({ '--c': TIERS[b.tier + 1].color })}>
               <Icon b={b} /><span className="nm">{b.name}</span><span className="ds">{b.desc}</span>
               <span className="ft"><span><b>{fmt(b.ep)}</b> EP{desc && <Trend name={b.name} d={d} />}</span><span>1 in {odds < 10 ? odds.toFixed(1) : fmt(odds)}</span><span>{hits ? fmt(hits) + '×' : 'Not found'}</span></span>
+              {buy}
             </div>
           );
         })}</div>
@@ -218,6 +228,7 @@ function PaneHow() {
     <h3>Badge rarity</h3><p>Common appears on over 10% of rolls, Uncommon on 1 to 10%, Rare on 0.1 to 1%, Epic on 0.01 to 0.1%, Anomaly on 0.001 to 0.01%, and Mythic on less than 0.001%.</p>
     <h3>Descent</h3><p>Descent starts you with one reel rolling 0 to 9. Each depth adds a reel: depth <i>d</i> rolls 0 to 10<sup>d</sup> − 1, and depth 6 rolls 0 to 1,000,000 like Classic. The rules are the same, but a badge is worth 100 divided by its chance <b>at your depth</b>, so its value changes as you go deeper, and some badges can't happen until you have more reels. A roll's tier comes from how it ranks among every roll at your depth. Descent has its own save, separate from Classic.</p>
     <h3>XP and MULT</h3><p>EP is still the true score of the number you rolled: it sets the tier and never changes. What fills the level bar is <b>XP = EP × MULT</b>. MULT starts at 1 and grows with what you build, so the same roll pays more as the dive goes on. Five levels make a depth, and the fifth adds the next reel.</p>
+    <h3>Licences</h3><p>A dive starts with Even, Odd and the Single Digit family (Zero to Nine) licensed. Every other badge still triggers, lights its digits and counts toward your EP and tier, but shows as an <b>unknown signal</b> and pays no XP. Licence badges in the Badges tab with Salvage. Each licence costs more than the last (×1.25), and a badge your depth can't roll yet costs half. On average every badge pays about 100 EP a roll, so each licence is worth about the same; rare ones pay it all at once. A licensed badge outranked in its family by an unlicensed one pays nothing.</p>
     <h3>Salvage</h3><p>Every roll also pays Salvage: the square root of how many typical rolls it's worth, rounded up. A typical roll pays 1, a roll worth 100 typical ones pays 10. Spend it in the Winch Room on Ballast Tanks (MULT), Salvage Nets, the Winch (a faster reveal; level 5 unlocks Fast and level 10 Turbo) and Sonar (Luck).</p>
     <h3>Luck</h3><p>Classic never changes the odds, and neither does Descent: every number is equally likely to be drawn. Luck changes how many are drawn. At Luck 1.3 a press sounds one number, plus a second one 30% of the time, and keeps whichever scores more EP; the other flicks past as a ghost. Two numbers make a roll in the top 10% about twice as likely: 1 − 0.9² = 19%.</p>
     <h3>About this game</h3><p>Million Fathoms is an unofficial offline fan practice game based on the scoring of the daily game RNGdle. It has no connection to RNGdle, and rolls here don't count towards any account there. Badge rules were rebuilt from publicly shared data, so a score could occasionally differ from the real game.</p>

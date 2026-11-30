@@ -2,6 +2,8 @@
    `run` is one dive: it resets when you Resurface. `meta` is everything kept between dives: lifetime
    stats, the codex, and the currencies that survive a Resurface. `opts` are Descent's own settings. */
 
+import { PACING } from './pacing';
+
 export type DSpeed = 'show' | 'fast' | 'turbo';
 export const SHOP_IDS = ['ballast', 'nets', 'winch', 'sonar'] as const;
 export type ShopId = typeof SHOP_IDS[number];
@@ -14,6 +16,7 @@ export interface Run {
   rolls: number;
   /** Salvage, kept fractional so every +10% counts; shown rounded down */ salvage: number;
   /** Winch Room levels owned */ shop: Record<ShopId, number>;
+  /** badges licensed to pay XP this dive, and how many licences were bought (the price grows with it) */ licences: string[]; bought: number;
   /** play time in seconds this dive: the sum of roll durations */ play: number;
 }
 export interface Meta {
@@ -32,6 +35,7 @@ export interface DSave { v: 2; run: Run; meta: Meta; opts: DOpts }
 export const freshRun = (): Run => ({
   depth: 1, level: 1, xp: 0, rolls: 0, salvage: 0,
   shop: { ballast: 0, nets: 0, winch: 0, sonar: 0 },
+  licences: [...PACING.licences.start], bought: 0,
   play: 0,
 });
 export const freshMeta = (): Meta => ({

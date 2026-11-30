@@ -1,11 +1,13 @@
 /* The pacing bot: plays Descent through the real rules (sounding, settle, the shop) with a seeded
-   generator and a simple policy, and times every roll with the real reveal timings. It buys the cheapest
-   upgrade it can afford and always plays at the fastest unlocked speed. Pure, so it runs in tests, in
+   generator and a simple policy, and times every roll with the real reveal timings. It buys whatever is
+   cheapest, an upgrade or the licence for the steadiest unlicensed badge, while it can afford it, and
+   always plays at the fastest unlocked speed. Pure, so it runs in tests, in
    `npm run sim:descent` and in the dev Level table. */
 import { LEVELS } from './levels';
 import { reelsAt } from './score';
 import { freshSave, type DSave } from './state';
-import { buyShop, cheapestShop, speedOf, winchFactor } from './economy';
+import { buyShop, shopCost, licenceCost, buyLicence, steadiestUnlicensed, speedOf, winchFactor } from './economy';
+import { SHOP_IDS } from './state';
 import { chooseNumber, seededDice } from './sounding';
 import { settleRoll } from './settle';
 import { descentRollMs } from '../game/timing';
@@ -24,11 +26,16 @@ export function runBot(o: BotOpts): BotRun {
   const mark = (k: string) => { if (at[k] === undefined) at[k] = ms / 60000; };
   s.opts.speed = 'turbo';
   while (ms < o.minutes * 60000) {
-    for (let id = cheapestShop(s); id; id = cheapestShop(s)) { buyShop(s, id); mark('first upgrade'); }
+    for (;;) {
+      const id = SHOP_IDS.slice().sort((a, b) => shopCost(a, s.run.shop[a]) - shopCost(b, s.run.shop[b]))[0], lic = steadiestUnlicensed(s);
+      const sc = shopCost(id, s.run.shop[id]), lc = lic ? licenceCost(s, lic) : Infinity;
+      if (Math.min(sc, lc) > s.run.salvage + 1e-9) break;
+      if (lc <= sc) { buyLicence(s, lic!); mark('first licence'); } else { buyShop(s, id); mark('first upgrade'); }
+    }
     const speed = speedOf(s);
     if (speed !== 'show') mark(speed === 'fast' ? 'Fast' : 'Turbo');
     const wf = winchFactor(s), snd = chooseNumber(s, s.run.depth, dice), b = settleRoll(s, snd.r, { dt });
-    const rollMs = descentRollMs({ speed, reels: reelsAt(snd.r.d), tier: snd.r.tier, badges: snd.r.paid.map(x => x.tier), outranked: snd.r.outranked.length > 0, events: b.events.map(e => e.type), winch: wf });
+    const rollMs = descentRollMs({ speed, reels: reelsAt(snd.r.d), tier: snd.r.tier, badges: snd.r.paid.map(x => b.lic.has(x.name) ? x.tier : 0), outranked: snd.r.outranked.length > 0, events: b.events.map(e => e.type), winch: wf });
     ms += rollMs; dt = rollMs / 1000;
     for (const e of b.events) {
       if (e.type === 'max') { mark(`Lv ${LEVELS} full`); continue; }

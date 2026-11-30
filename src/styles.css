@@ -216,6 +216,12 @@ canvas#fx { pointer-events: none; z-index: 40; }
 .now.dim .now-name::before { content: "[-]"; }
 .now.dim .now-ep { background: none; color: var(--dim); outline: 1px dashed var(--dim); }
 .now.dim .now-desc { color: var(--dim); }
+/* Descent: an unlicensed badge, an unknown signal. It still lights its digits but pays no XP. */
+.now.unk .now-name { color: var(--dim); text-shadow: none; }
+.now.unk .now-name::before { content: "[?]"; }
+.now.unk .now-name .ic { color: var(--faint); }
+.now.unk .now-ep { background: none; color: var(--dim); outline: 1px dashed var(--dim); }
+.now.unk .now-desc { color: var(--dim); }
 
 /* Digit highlights during the reveal: unlit digits dim, lit ones go inverse video in the badge colour. */
 .machine.hl-on .reel:not(.lit) .strip span { opacity: .26; }
@@ -266,6 +272,10 @@ canvas#fx { pointer-events: none; z-index: 40; }
 .row .ds { display: block; font-size: 16px; color: var(--dim); line-height: 1.1; }
 .row .pts { font-size: 21px; color: var(--c, var(--ink)); text-align: right; }
 .row.big .nm, .row.big .pts { text-shadow: 0 0 10px color-mix(in srgb, var(--c) 60%, transparent); }
+.row.unk .nm, .row.unk .pts { color: var(--dim); }
+.row.unk .ic { color: var(--faint); }
+.row.unk .ld > .sig { flex: none; color: var(--faint); }
+.row.unk .ld > .sig + span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.big { background: linear-gradient(90deg, color-mix(in srgb, var(--c) 13%, transparent), transparent 85%); box-shadow: inset 2px 0 0 var(--c); }
 .new { display: inline-block; flex: none; margin-left: 8px; padding: 1px 5px 0; font-size: 13px; line-height: 1.1; letter-spacing: .14em; text-transform: uppercase; color: var(--bg); background: var(--amber-hi); vertical-align: 2px; animation: blink .5s steps(1) 3; }
 .outranked { margin: 6px 4px 2px; padding-top: 6px; border-top: 1px dashed var(--hair); font-size: 16px; color: var(--dim); }
@@ -361,6 +371,11 @@ canvas#fx { pointer-events: none; z-index: 40; }
 .card .ds { grid-column: 1 / -1; font-size: 16px; color: var(--dim); line-height: 1.1; margin-top: 4px; }
 .card .ft { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; font-size: 15px; color: var(--dim); margin-top: 6px; padding-top: 4px; border-top: 1px dashed var(--hair); }
 .card .ft b { color: var(--ink); }
+.card .lic { grid-column: 1 / -1; justify-self: end; margin-top: 5px; font-size: 16px; padding: 2px 8px 0; }
+.card .btn.lic:disabled { opacity: .45; }
+.card .btn.lic:disabled:hover { background: none; color: var(--amber); }
+.card .lic.on { font-size: 15px; color: var(--amber); }
+.card.unlic { border-style: dotted; }
 .card.deeper { opacity: .6; }
 .card.deeper .ft b { color: var(--dim); text-transform: uppercase; letter-spacing: .1em; }
 /* Value moved since the depth above: ^ up, v down. */
@@ -442,6 +457,7 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 20px; border: 0; bord
 @media (max-width: 1480px) { #sLife, #dRolls, #dXp, .clock { display: none; } }
 @media (max-width: 1180px) { .stats .opt { display: none; } }
 @media (max-width: 860px) {
+  .row.unk .sig-l { display: none; }
   :root { --cell: clamp(52px, 15vw, 76px); --reel-w: clamp(30px, 9vw, 52px); }
   body { font-size: 18px; }
   .app {

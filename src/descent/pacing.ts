@@ -7,9 +7,10 @@ export const PACING = {
   /** Deepest depth. Its last level is the cap until the Trench opens. */
   maxDepth: 6,
   /** Level requirement in XP: levelBase × levelGrowth^(level - 1), rounded to sigFigs. XP = EP × MULT and
-      MULT grows over a run, so requirements must grow faster than EP does. */
-  levelBase: 15000,
-  levelGrowth: 1.5,
+      MULT grows over a run, so requirements must grow faster than EP does. Tuned with the pacing bot:
+      a first dive reaches reel 2 in about 4 minutes, reel 3 in about 17 and reel 4 in about 50. */
+  levelBase: 5000,
+  levelGrowth: 1.4,
   sigFigs: 2,
 
   /** Salvage per roll: ceil(sqrt(EP ÷ the depth's median EP)). A median roll pays 1, a 100× roll 10. */
@@ -30,4 +31,14 @@ export const PACING = {
 
   /** Luck L sounds floor(L) numbers, plus one more with chance L - floor(L), and keeps the highest EP. */
   luck: { base: 1, max: 8 },
+
+  /** Badge licences. A dive starts with `start` licensed; every other badge still triggers but pays no XP.
+      Single Digit comes with its whole family (Zero to Nine): on one reel the digit's own badge always
+      outranks Single Digit, so the family is what pays. The next licence costs base × growth^(licences
+      bought this dive) Salvage, whichever badge it is; a badge that can't happen at your depth yet costs
+      `deeper` of that. */
+  licences: {
+    start: ['Even', 'Odd', 'Single Digit', 'Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'],
+    base: 10, growth: 1.25, deeper: 0.5,
+  },
 };
