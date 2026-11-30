@@ -95,6 +95,11 @@ export function parseDescent(raw: string | null): DSave {
     m.hull = [...new Set((Array.isArray(m.hull) ? m.hull : []).filter((id: unknown): id is HullId => HULL_IDS.includes(id as HullId)))];
     m.dives = Math.floor(m.dives); m.slack = Math.floor(m.slack); m.carry = Math.min(P.luck.max, m.carry);
     r.at = Math.floor(r.at); if (r.at >= r.depth) r.at = 0;
+    // the Daily Sounding: whole counters, at most 10 well-formed rolls, a valid lock
+    const dl = m.daily, isRoll = (x: unknown) => isObj(x) && ['n', 't', 'k', 'h'].every(k => typeof x[k] === 'number' && Number.isFinite(x[k] as number));
+    for (const k of ['no', 'holds', 'streak', 'last', 'freezes', 'best', 'days'] as const) dl[k] = Math.floor(dl[k]);
+    dl.rolls = dl.rolls.filter(isRoll).slice(0, P.daily.rolls); dl.holds = Math.min(P.daily.holds, dl.holds);
+    dl.lock = [...new Set(dl.lock.filter(v => Number.isInteger(v) && v >= 0 && v < 6))].sort((a, b) => a - b).slice(0, 5);
     const caught = gain(r, 0).p;
     r.level = caught.level; r.depth = caught.depth;
     return s;

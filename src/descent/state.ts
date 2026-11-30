@@ -32,6 +32,11 @@ export interface Contract {
   need: number; have: number; reward: Reward;
   name?: string; tier?: number; within?: number; recent?: number[];
 }
+/** A Daily Sounding roll: number, EP, tier, and how many digits a hold kept. */
+export interface DailyRoll { n: number; t: number; k: number; h: number }
+/** The Daily Sounding: today's day number, rolls, Holds used and the reels locked for the next one; the
+    streak, the last day finished, streak freezes, the best day's total, and days finished. */
+export interface Daily { no: number; rolls: DailyRoll[]; holds: number; lock: number[]; streak: number; last: number; freezes: number; best: number; days: number }
 /** A pick waiting to be taken: 1 of 3 cards. `reel` picks come with a new reel and offer rare modules. */
 export interface Pick { kind: 'level' | 'reel'; level: number; cards: Card[] }
 
@@ -66,6 +71,7 @@ export interface Meta {
   /** wall-clock ms of the last save */ seen: number;
   /** Hull nodes owned, dives finished by resurfacing, Luck carried from the last dive, and slack-water rolls left */
   hull: HullId[]; dives: number; carry: number; slack: number;
+  /** the Daily Sounding */ daily: Daily;
 }
 export interface DOpts { /** chosen speed; the Winch decides what's unlocked */ speed: DSpeed; /** the Auto-sounder gives rolls of this tier and up the full show (7: none) */ autoShow: number }
 export interface DSave { v: 2; run: Run; meta: Meta; opts: DOpts }
@@ -84,6 +90,7 @@ export const freshRun = (): Run => ({
 export const freshMeta = (): Meta => ({
   rolls: 0, life: 0, tiers: [0, 0, 0, 0, 0, 0, 0], log: [], best: {}, badges: {}, last: null,
   pressure: 0, pressureEarned: 0, play: 0, seen: 0, nodules: 0, slots: 0, hull: [], dives: 0, carry: 0, slack: 0,
+  daily: { no: 0, rolls: [], holds: 0, lock: [], streak: 0, last: 0, freezes: 0, best: 0, days: 0 },
 });
 export const freshSave = (): DSave => ({ v: 2, run: freshRun(), meta: freshMeta(), opts: { speed: 'show', autoShow: 4 } });
 /** Whether a Hull node is owned. */

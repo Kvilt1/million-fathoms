@@ -11,6 +11,7 @@ import { loadDescent, saveDescent, saveDescentNow, migrated } from './save';
 import { freshSave, hullHas, diveAt, type DSave, type ShopId, type HullId } from './state';
 import { resurface as resurfaceD, resurfaceGain, buyHull, NODE, hullCost } from './prestige';
 import { away, autoEvery, type Logbook } from './offline';
+import { dayNo, syncDay, drawDaily, recordDaily, toggleDailyLock, dailyDone, dailyTotal, holdsLeft, type DailyReward } from './daily';
 import { buyShop, buyLicence, grantLicence, licenceCost, isLicensed, speedOf, speedsOf, winchFactor, luckOf, fmtS } from './economy';
 import { chooseNumber, type Dice, type Sounding } from './sounding';
 import { settleRoll, multOf, termsFor, typicalXp, type Breakdown, type Term } from './settle';
@@ -182,7 +183,7 @@ export function keep() { mullDone?.(false); }
    (and cascade together at Turbo); the Winch shortens every hold. A licensed badge adds to the XP line;
    an unknown signal still counts toward the truthful EP and the tier but pays nothing, so it flashes by
    like a Common badge. Skip ends it. */
-async function reveal(b: Breakdown, speed: DSpeed, zoneOf: (paid: number) => number) {
+async function reveal(b: Pick<Breakdown, 'r' | 'lic' | 'fresh'> & { mult?: number }, speed: DSpeed, zoneOf: (paid: number) => number) {
   const { V, G, Reel, Scene, Sound, FX } = st, r = b.r;
   const R = dReveal(speed), show = speed === 'show', order = r.paid.slice().sort((a, c) => a.ep - c.ep);
   const held = (x: Badge) => b.lic.has(x.name) ? x.tier : 0, wf = winchFactor(D), commons = order.filter(x => held(x) === 0).length;
@@ -195,7 +196,8 @@ async function reveal(b: Breakdown, speed: DSpeed, zoneOf: (paid: number) => num
     const isNew = b.fresh.has(badge.name) && !G.preview, color = badgeColor(badge.ep), hl = highlight(badge.name, r.n);
     V.now = { key: st.nowKey(), b: badge, isNew, style: hl.style, ...(lic ? {} : { unknown: true }) };
     V.haul = { rows: [...st.rows([badge], () => isNew, true, () => !lic), ...V.haul!.rows], outranked: [] };
-    V.xpline = { base: paid, mult: b.mult, xp: Math.round(paid * b.mult) }; st.emit();
+    if (b.mult != null) V.xpline = { base: paid, mult: b.mult, xp: Math.round(paid * b.mult) };
+    st.emit();
     const at = Reel.highlight(r.n, hl, lic ? color : 'var(--dim)');
     if (!lic) { if (show || i % 2 === 0) Sound.blip(0); }
     else if (show) Sound.ping(i, badge.tier, zoneOf(paid)); else if (i % 2 === 0) Sound.blip(badge.tier);
@@ -327,6 +329,7 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
 
 /* ---------- The resting console ---------- */
 export function rest() {
+  if (st.V.session === 'daily') return restDaily();
   const { V, Reel, Scene } = st;
   V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; V.near = null; Reel.highlight(0, null);
   fillContracts(D, LIVE.rng, typicalXp(D));
@@ -376,6 +379,7 @@ function applyHeld() { const d = diveAt(D); st.Reel.setHeld(Array.from({ length:
 export function lockReel(i: number) {
   const { G, V, Sound } = st;
   if (G.busy || V.pickOpen || V.mode !== 'descent') return false;
+  if (V.session === 'daily') return lockDaily(i);
   const d = diveAt(D), pos = lockPos(d, i);
   if (pos < 0) { st.toast('The carry reel never holds'); st.emit(); return false; }
   if (!toggleLock(D, pos)) {
@@ -533,7 +537,7 @@ async function autoTick() {
   const { V, G } = st;
   if (!auto) return;
   if (V.mode !== 'descent') { setAuto(false); return; }
-  if (document.hidden || G.busy || V.pickOpen || V.crate || V.finish || V.drawer.open || V.logbook) { autoLater(AUTO.gap * 2); return; }
+  if (document.hidden || G.busy || V.pickOpen || V.crate || V.finish || V.drawer.open || V.logbook || V.session) { autoLater(AUTO.gap * 2); return; }
   const t0 = performance.now();
   await play();
   autoLater(Math.max(AUTO.gap, autoEvery(D) * 1000 - (performance.now() - t0)));
@@ -551,6 +555,106 @@ export function returned(seconds: number): Logbook | null {
   return lb;
 }
 export function closeLogbook() { st.V.logbook = null; st.emit(); }
+
+/* ---------- The Daily Sounding ---------- */
+/** Today's day number; tests can pin it. */
+let dayPin: number | null = null;
+export const today = () => dayPin ?? dayNo();
+export function pinDay(no: number | null) { dayPin = no; syncDay(D, today()); st.emit(); }
+/** Open today's page: the console turns to depth 6 and Space sounds the next daily number. A finished day
+    shows its results in the Dives tab instead. */
+export function startDaily() {
+  const { V, G } = st;
+  if (G.busy || V.mode !== 'descent') return false;
+  syncDay(D, today()); saveD();
+  if (dailyDone(D)) { st.openDrawer('dives'); return false; }
+  if (V.drawer.open) st.closeDrawer();
+  V.session = 'daily'; st.Sound.ui(); rest(); st.emit();
+  return true;
+}
+/** Back to the dive. Today's page keeps its rolls. */
+export function leaveDaily() {
+  if (st.G.busy || st.V.session !== 'daily') return false;
+  st.V.session = null; D.meta.daily.lock = []; st.Reel.setHeld([]); rest(); st.emit();
+  return true;
+}
+function restDaily() {
+  const { V, Reel, Scene } = st, dl = D.meta.daily, last = dl.rolls[dl.rolls.length - 1];
+  V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; V.mull = null; V.near = null; Reel.highlight(0, null);
+  Reel.setCount(reelsAt(6)); V.reelDepth = 6; st.useFloors(6); syncHud();
+  Reel.setHeld(Array.from({ length: reelsAt(6) }, (_, i) => dl.lock.includes(lockPos(6, i))));
+  V.haulTitle = `Daily #${dl.no}`;
+  if (last) {
+    const r = scoreAt(last.n, 6);
+    Reel.setNow(r.n); st.setHex(r.n); st.setEP(r.total); Scene.sink(r.u, 8); st.showFinal(r);
+    V.haul = { rows: st.rows(byEpDesc(r), () => false, false), outranked: r.outranked };
+  } else {
+    Reel.setNow(0); Reel.allOff(); st.setHex(null); st.setEP(0); Scene.sink(0, 8);
+    st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0; V.haul = null;
+    V.stamp = { text: '', mythic: false, hit: 0 };
+  }
+  V.haulCount = `${dl.rolls.length}/${PACING.daily.rolls} rolled`;
+  V.meta = { text: `Daily Sounding #${dl.no}: ${PACING.daily.rolls} numbers, the same for everyone today. ${holdsLeft(D)} Hold${holdsLeft(D) === 1 ? '' : 's'} left; click reels to lock digits. Esc goes back to the dive.` };
+}
+function lockDaily(i: number) {
+  const pos = lockPos(6, i);
+  if (pos < 0) { st.toast('The carry reel never holds'); st.emit(); return false; }
+  if (!toggleDailyLock(D, pos)) {
+    st.toast(!D.meta.daily.rolls.length ? 'Roll first: a hold keeps digits of your last daily number' : holdsLeft(D) <= 0 ? `All ${PACING.daily.holds} of today's Holds are spent` : 'One reel always stays open');
+    st.emit(); return false;
+  }
+  st.Sound.ui(); restDaily(); saveD(); st.emit();
+  return true;
+}
+/** Sound the next daily number with the full reveal. Plain EP, every badge licensed, nothing paid into the dive. */
+export async function playDaily() {
+  const { V, G, Reel, Scene, Sound } = st;
+  if (G.busy || V.session !== 'daily') return;
+  syncDay(D, today());
+  if (dailyDone(D)) { leaveDaily(); st.openDrawer('dives'); return; }
+  G.busy = true; G.skip = false; G.preview = true; Sound.init();
+  const { n, held } = drawDaily(D), r = scoreAt(n, 6), i = D.meta.daily.rolls.length;
+  Reel.setHeld(held ? held.split('').map((c, k) => [reelOf(6, k), c !== '_'] as const).reduce<boolean[]>((m, [k, v]) => { m[k] = v; return m; }, []) : []);
+  const speed: RunSpeed = document.hidden ? 'instant' : speedOf(D);
+  st.setTier('var(--ink)'); Reel.tint('var(--amber)'); Scene.tierNow = 0;
+  V.rollLabel = speed === 'instant' ? 'Roll' : 'Skip'; V.haulTitle = `Daily #${D.meta.daily.no} · ${i + 1}/${PACING.daily.rolls}`; V.haulCount = '';
+  V.stamp = { text: '', mythic: false, hit: 0 }; V.xpline = null; V.ghost = null; V.near = null;
+  const b = { r, lic: new Set(r.paid.map(x => x.name)), fresh: new Set<string>() };
+  if (speed !== 'instant') {
+    V.haul = { rows: [], outranked: [] }; st.tweenEP(0, 0);
+    V.meta = { text: held ? `Holding ${held.replace(/_/g, '?')}...` : `Daily sounding ${i + 1} of ${PACING.daily.rolls}...` }; st.emit();
+    Scene.sink(5, speed === 'show' ? 7 : 16);
+    if (speed === 'show') Sound.press();
+    Sound.music?.cue({ type: 'press', speed: musicSpeed(speed) });
+    const cfg = REELS[speed];
+    st.scrambleHex(sizeAt(6));
+    await Reel.spin(n, { spinMs: cfg.spin, stagger: cfg.stagger, tense: speed === 'show' ? TENSE[r.tier] : 0, skip: () => G.skip });
+    st.setHex(n);
+    Scene.sink(5.05, 6); if (speed === 'show' && !G.skip) Sound.plunge();
+    await reveal(b, speed, () => r.u);
+    Reel.highlight(n, null); V.now = null;
+    if (G.skip) st.tweenEP(r.total, 0);
+  } else { Reel.setNow(n); st.setHex(n); }
+  if (speed !== 'instant') Sound.music?.cue({ type: 'result', tier: r.tier, u: r.u, best: false, fresh: 0, sets: 0, firstTier: false, speed: musicSpeed(speed), preview: true });
+  V.haul = { rows: st.rows(byEpDesc(r), () => false, false), outranked: r.outranked };
+  Scene.sink(r.u, speed === 'instant' ? 30 : 5); st.tweenEP(r.total, speed === 'instant' || G.skip ? 0 : 120);
+  st.showFinal(r); st.celebrate(r, speed);
+  const rw = recordDaily(D, r, held, LIVE.rng);
+  saveDescentNow(D);
+  V.haulTitle = `Daily #${D.meta.daily.no} · ${i + 1}/${PACING.daily.rolls}`;
+  G.busy = false; G.preview = false; V.rollLabel = 'Roll'; G.lastResult = r;
+  st.emit();
+  if (r.tier === 6 && speed !== 'instant') await st.mythicCard(r);
+  if (rw) dailyFinished(rw);
+}
+/** The tenth roll: pay the streak, then show the results and the share line. */
+function dailyFinished(rw: DailyReward) {
+  const { Sound } = st;
+  st.toast(`Daily #${D.meta.daily.no}: ${fmt(dailyTotal(D))} EP. Streak ${rw.streak}${rw.kept ? ' (a freeze kept it)' : ''}: +${rw.nodules} Nodules${rw.module ? `, ${MOD[rw.module].name}` : ''}${rw.freeze ? ', a streak freeze' : ''}`);
+  Sound.fanfareSet();
+  st.V.session = null; syncHud(); rest();
+  st.openDrawer('dives');
+}
 
 /** Pick a Descent speed; one the Winch hasn't unlocked yet is refused. */
 export function setSpeed(v: DSpeed) {

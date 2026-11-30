@@ -276,6 +276,25 @@ html.fever .xpline b.m { color: var(--red); }
 .opts .opt { background: none; border: 0; padding: 0 2px; font: inherit; color: var(--dim); cursor: pointer; }
 .opts .opt.on { color: var(--bg); background: var(--amber); }
 .opts .opt:focus-visible { outline: 1px dashed var(--amber); }
+/* The Daily Sounding: its page in the Dives tab, and its strip under Roll */
+.dtitle { margin: 0 0 4px; font-weight: normal; font-size: 24px; color: var(--amber-hi); }
+.dtitle span { color: var(--dim); font-size: 17px; margin-left: 8px; }
+.streak { margin: 4px 0 10px; color: var(--dim); }
+.streak b { color: var(--amber-hi); font-weight: normal; }
+.drolls { width: 100%; border-collapse: collapse; }
+.drolls th { text-align: left; font-weight: normal; color: var(--faint); border-bottom: 1px dashed var(--line); }
+.drolls td, .drolls th { padding: 1px 8px 1px 0; }
+.drolls .r { text-align: right; }
+.drolls td:nth-child(4), .drolls th:nth-child(4) { padding-left: 2ch; }
+.drolls tr.todo td { color: var(--faint); }
+.drolls tfoot td { border-top: 1px dashed var(--line); color: var(--amber-hi); }
+#dStart { margin-top: 12px; }
+.share { display: grid; gap: 6px; margin-top: 12px; }
+.share pre { margin: 0; padding: 6px 10px; background: var(--well); color: var(--amber-hi); white-space: pre-wrap; word-break: break-word; user-select: all; font: inherit; font-size: 20px; }
+.share .row { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; color: var(--dim); }
+.share p { margin: 0; color: var(--dim); }
+.dhud.daily .dmarks { letter-spacing: .15em; }
+.dhud.daily .dmarks .todo { color: var(--faint); }
 /* The Logbook of time away */
 .cmodal .lbook { justify-items: stretch; width: min(460px, 100%); }
 .lbook .away { margin: 0; font-size: 22px; color: var(--amber-hi); }

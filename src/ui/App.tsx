@@ -8,6 +8,7 @@ import type { Speed } from '../game/save';
 import { LEVELS } from '../descent/levels';
 import { sizeAt } from '../descent/score';
 import { speedsOf, fmtS } from '../descent/economy';
+import { today } from '../descent/flow';
 import type { DSpeed } from '../game/timing';
 import { Row, Outranked, Ladder, Now, LevelBar, DepthLadder, Box, Logo, Clock, Hist } from './parts';
 import { DHud, XpLine, Near } from './descent/Hud';
@@ -20,7 +21,7 @@ import { PickModal } from './descent/Pick';
 const SPEEDS: [Speed, string][] = [['show', 'Normal'], ['fast', 'Fast']];
 const DSPEEDS: [DSpeed, string, string][] = [['show', 'Normal', ''], ['fast', 'Fast', 'w5'], ['turbo', 'Turbo', 'w10']];
 const MODES: [Mode, string][] = [['classic', 'Classic'], ['descent', 'Descent']];
-const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', contracts: 'Jobs', hull: 'Hull', how: 'How', settings: 'Settings', levels: 'Levels' };
+const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', contracts: 'Jobs', hull: 'Hull', dives: 'Daily', how: 'How', settings: 'Settings', levels: 'Levels' };
 
 export function App() {
   const { V, S, D } = useGame();
@@ -121,6 +122,7 @@ export function App() {
               {k === 'winch' && <em id="dockSalv">{fmtS(V.dh.salvage)}</em>}
               {k === 'rig' && <em id="dockRig">{V.dh.modules.length}/{V.dh.slots}</em>}
               {k === 'contracts' && <em id="dockJobs">{D.run.contracts.length}</em>}
+              {k === 'dives' && <em id="dockDaily">{D.meta.daily.no === today() ? `${D.meta.daily.rolls.length}/10` : 'new'}</em>}
               {k === 'hull' && <em id="dockHull">{V.dh.gain > 0 ? `+${V.dh.gain}` : V.dh.pressure}</em>}
               {k === 'check' && <span className="lg"> a number</span>}
               {k === 'how' && <span className="lg"> it scores</span>}

@@ -459,6 +459,29 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.keyboard.press('Space'); await dp.waitForTimeout(100);
   const lb2 = await dp.evaluate(() => ({ open: !document.getElementById('logbook').hidden, busy: MF.game.busy, chip: document.getElementById('hSlack')?.textContent }));
   expect(lb.open && lb.rolls === '6,000' && /next 100 rolls pay ×2 XP/.test(lb.slack || '') && !lb2.open && !lb2.busy && lb2.chip === 'slack water ×2 100', `Logbook: 5 hours away rolled ${lb.rolls} and starts slack water; Space closes it ("${lb2.chip}")`);
+  // the Daily Sounding: D opens today's page; it takes over the console at depth 6 and pays nothing into the dive
+  await dp.evaluate(() => MF.descent.daily.pin(9)); await dp.keyboard.press('3');
+  const dv0 = await dp.evaluate(() => ({ xp: MF.descent.state.run.xp, rolls: MF.descent.state.meta.rolls, nod: MF.descent.state.meta.nodules, depth: MF.descent.state.run.depth }));
+  await dp.keyboard.press('d'); await dp.waitForTimeout(200);
+  const ds0 = await dp.evaluate(() => ({ start: document.getElementById('dStart')?.textContent, todo: document.querySelectorAll('#dyRolls tr.todo').length }));
+  await dp.click('#dStart'); await dp.waitForTimeout(200);
+  const ds1 = { reels: await reelCount(dp), strip: await dp.evaluate(() => document.getElementById('hDaily')?.textContent) };
+  await dp.keyboard.press('Space'); await settle(dp);
+  await dp.click('#reels .reel >> nth=1'); await dp.waitForTimeout(80);
+  const dh = await dp.evaluate(() => document.getElementById('hDHolds')?.textContent);
+  await dp.keyboard.press('Space'); await settle(dp);
+  const dpg = await dp.evaluate(() => MF.descent.daily.page);
+  const keptDigit = String(dpg.rolls[0].n % 1e6).padStart(6, '0')[0] === String(dpg.rolls[1].n % 1e6).padStart(6, '0')[0];
+  expect(ds0.start === "Start today's sounding" && ds0.todo === 10 && ds1.reels === 7 && ds1.strip === 'daily #9 · 0/10 · 0 EP' && dh === 'holds 3/3 · 1 locked' && dpg.holds === 1 && dpg.rolls[1].h === 1 && keptDigit, `Daily: D opens #9, Start turns the console to depth 6 ("${ds1.strip}"), and a held reel keeps its digit`);
+  for (let i = 2; i < 10; i++) { await dp.keyboard.press('Space'); await settle(dp); }
+  await dp.waitForTimeout(250);
+  const ds2 = await dp.evaluate(() => ({ open: MF.game && document.getElementById('dShare')?.textContent, streak: document.getElementById('dStreak')?.textContent, total: document.getElementById('dTotal')?.textContent, nod: MF.descent.state.meta.nodules, xp: MF.descent.state.run.xp, rolls: MF.descent.state.meta.rolls, strip: !!document.getElementById('hDaily') }));
+  await dp.screenshot({ path: `${OUT}/d8-daily.png` });
+  await dp.click('#dCopy'); await dp.waitForTimeout(150);
+  const copied = await dp.evaluate(() => document.getElementById('dCopied')?.textContent);
+  await dp.keyboard.press('Escape'); await dp.waitForTimeout(100);
+  expect(/^Million Fathoms #9  [.:\-=+#@]{10}  [\d,]+ EP  1 hold$/.test(ds2.open || '') && /^streak 1 day/.test(ds2.streak || '') && ds2.nod === dv0.nod + 3 && ds2.xp === dv0.xp && ds2.rolls === dv0.rolls && !ds2.strip && copied, `Daily done: "${ds2.open}" (${copied}), +3 Nodules, and the dive's XP and rolls untouched`);
+  expect(await reelCount(dp) === (dv0.depth === 6 ? 7 : dv0.depth) && await dp.evaluate(() => document.getElementById('dStart') === null), 'after the Daily the console is back on the dive');
   await dp.click('[data-mode=classic]'); await dp.waitForTimeout(200);
   expect(await reelCount(dp) === 7 && await dp.isVisible('#sRolls') && !(await dp.$('#lvl')), 'switching back to Classic restores seven reels and Classic stats');
   // dev Level table with #dev

@@ -17,6 +17,7 @@ import { parseDescent, serializeDescent, loadDescent, saveDescentNow, migrateV1,
 import { freshSave, diveAt, HULL_IDS } from '../src/descent/state';
 import { resurface, resurfaceGain, buyHull, hullState, hullCost, archivistMult, keptLicences, BRANCHES, NODE } from '../src/descent/prestige';
 import { away, awayRolls, slackFor, autoEvery } from '../src/descent/offline';
+import { dayNo, dayDate, untilNext, dailyBase, dailyNumber, syncDay, drawDaily, recordDaily, toggleDailyLock, dailyDone, dailyTotal, holdsLeft, shareLine, TIER_MARK } from '../src/descent/daily';
 import { salvageBase, shopCost, buyShop, luckOf, speedsOf, speedOf, winchFactor, licenceCost, buyLicence, grantLicence, isLicensed, steadiestUnlicensed } from '../src/descent/economy';
 import { chooseNumber, seededDice, soundings, seeded } from '../src/descent/sounding';
 import { settleRoll, multOf, termsFor } from '../src/descent/settle';
@@ -473,6 +474,45 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   ok(x1.terms.some(t => t.src === 'Slack water') && sl.meta.slack === 0 && !termsFor(sl).some(t => t.src === 'Slack water'), 'it counts down one roll at a time');
   ok(away(freshSave(), 30, seededDice(1)) === null, 'a short absence changes nothing');
 }
+/* ---------- The Daily Sounding ---------- */
+{
+  ok(dayNo(Date.UTC(2026, 10, 28)) === 1 && dayNo(Date.UTC(2026, 10, 30, 23, 59)) === 3 && dayNo(Date.UTC(2026, 11, 1)) === 4 && dayDate(3) === '2026-11-30', 'Daily #1 is 2026-11-28 (UTC); #3 is 2026-11-30');
+  ok(untilNext(Date.UTC(2026, 10, 30, 23, 0)) === 3600, 'the next sounding opens at UTC midnight');
+  const nums = Array.from({ length: 10 }, (_, i) => dailyBase(42, i));
+  ok(nums.every(n => Number.isInteger(n) && n >= 0 && n <= 1000000) && new Set(nums).size === 10 && dailyBase(42, 3) === nums[3] && dailyBase(43, 3) !== nums[3], 'each day has its own ten numbers, the same on every run');
+  ok(dailyNumber(42, 1, '12____') === +('12' + String(dailyBase(42, 1) % 1e6).padStart(6, '0').slice(2)), 'a hold keeps its digits and draws the rest from that roll\'s own number');
+  const play = (s: ReturnType<typeof freshSave>, no: number, lock?: number[]) => {
+    syncDay(s, no); let rw = null;
+    for (let i = 0; i < 10; i++) {
+      if (lock && i === 1) lock.forEach(p => toggleDailyLock(s, p));
+      const { n, held } = drawDaily(s); rw = recordDaily(s, scoreAt(n, 6), held, seeded(no));
+    }
+    return rw!;
+  };
+  const s = freshSave();
+  syncDay(s, 5); ok(!toggleDailyLock(s, 0), 'nothing to hold before the first roll');
+  const first = drawDaily(s); recordDaily(s, scoreAt(first.n, 6), first.held, seeded(1));
+  ok(first.n === dailyBase(5, 0) && first.held === null, 'the first number is the day\'s first');
+  ok(toggleDailyLock(s, 0) && toggleDailyLock(s, 1) && s.meta.daily.lock.join() === '0,1', 'after a roll, digits can be locked');
+  const second = drawDaily(s), d0 = String(first.n % 1e6).padStart(6, '0');
+  ok(second.held === d0.slice(0, 2) + '____' && String(second.n).padStart(6, '0').slice(0, 2) === d0.slice(0, 2) && holdsLeft(s) === 2 && !s.meta.daily.lock.length, 'a hold spends one of 3 and keeps the locked digits');
+  recordDaily(s, scoreAt(second.n, 6), second.held, seeded(1));
+  ok(drawDaily(s).n === dailyBase(5, 2), 'a hold never shifts the numbers after it');
+  const a = freshSave(), rw = play(a, 5);
+  ok(dailyDone(a) && rw.streak === 1 && rw.nodules === 3 && a.meta.nodules === 3 && a.meta.daily.days === 1 && a.meta.daily.best === dailyTotal(a), 'ten rolls finish the day: streak 1 pays 3 Nodules');
+  ok(a.meta.daily.rolls.map(r => r.n).join() === Array.from({ length: 10 }, (_, i) => dailyBase(5, i)).join(), 'without holds, everyone rolls the same ten numbers');
+  const line = shareLine(a);
+  ok(new RegExp(`^Million Fathoms #5  [${TIER_MARK.replace('-', '\\-')}]{10}  [\\d,]+ EP  0 holds$`).test(line), `share line: "${line}"`);
+  ok(recordDaily(a, scoreAt(1, 6), null, seeded(1)) === null && a.meta.daily.rolls.length === 10 && a.meta.nodules === 3, 'a finished day takes no more rolls');
+  const b = freshSave(); let r2 = play(b, 5); r2 = play(b, 6);
+  ok(r2.streak === 2 && r2.nodules === 4, 'the next day continues the streak: 4 Nodules');
+  r2 = play(b, 8); ok(r2.streak === 1 && !r2.kept, 'a missed day with no freeze starts the streak over');
+  for (let d = 9; d <= 14; d++) r2 = play(b, d);
+  ok(r2.streak === 7 && r2.nodules === 9 && r2.freeze && b.meta.daily.freezes === 1 && r2.module !== null && MODULES.find(m => m.id === r2.module)!.rare && (b.run.modules.includes(r2.module!) || b.run.stash.includes(r2.module!)), `day 7 pays 9 Nodules, a rare module (${r2.module}) and a streak freeze`);
+  r2 = play(b, 16); ok(r2.streak === 8 && r2.kept && b.meta.daily.freezes === 0, 'a freeze covers one missed day');
+  const h = freshSave(), rh = play(h, 20, [0, 1, 2]);
+  ok(h.meta.daily.holds === 1 && h.meta.daily.rolls[1].h === 3 && /  1 hold$/.test(shareLine(h)) && rh.streak === 1, 'holds count on the share line');
+}
 /* ---------- Roll timing for the bot ---------- */
 {
   const r = scoreAt(42, 3), o = { reels: 3, tier: r.tier, badges: r.paid.map(b => b.tier), outranked: r.outranked.length > 0, events: [], winch: 1 };
@@ -498,6 +538,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   Object.assign(s.run, { level: 12, depth: 3, xp: TABLE[11].start + 77, rolls: 21, salvage: 12.5, shop: { ballast: 2, nets: 1, winch: 3, sonar: 0, clamp: 1, lure: 2 }, bonusIn: 4, pity: 12, heat: .4, fever: true, crates: 2, tonics: { brine: 3, tide: 0, magnet: 7 }, holds: 2, mulls: 1, lock: [0, 2], licences: ['Even', 'Odd', 'Single Digit', 'Pair', 'Palindrome', 'Flush'], bought: 3 });
   Object.assign(s.meta, { rolls: 321, life: 999, best: { '3': { n: 42, total: 9999, tier: 4 } }, badges: { Pair: 3 }, last: { n: 42, d: 3 }, tiers: [1, 2, 3, 4, 5, 6, 0], log: [{ n: 42, d: 3, t: 9999, k: 4, f: 1, x: 12000 }], pressure: 2, pressureEarned: 5, hull: ['fast', 'depth2', 'depth3', 'selector'], dives: 3, carry: .2, slack: 40 });
   s.run.at = 2; s.opts.speed = 'fast'; s.opts.autoShow = 5;
+  Object.assign(s.meta.daily, { no: 3, rolls: [{ n: 42, t: 9000, k: 3, h: 0 }, { n: 4242, t: 99, k: 1, h: 2 }], holds: 1, lock: [0, 3], streak: 4, last: 2, freezes: 1, best: 777, days: 6 });
   saveDescentNow(s);
   ok(mem.has(DESCENT_KEY) && !mem.has('million-fathoms-v1') && DESCENT_KEY.endsWith('-v2'), 'Descent saves under its own v2 key, not Classic\'s');
   ok(JSON.stringify(loadDescent()) === JSON.stringify(s), 'save and load round-trip');

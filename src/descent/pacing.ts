@@ -134,6 +134,10 @@ export const PACING = {
     keep: [3, 10], licence: 0.2, archivist: [0.1, 0.25, 0.5], mastery: 2, perks: 2,
     depth: [2, 3],
   },
+  /** The Daily Sounding: number #1 is the UTC date `epoch`; `rolls` numbers with `holds` Holds. Finishing
+      a day pays `nodules` Nodules, `perDay` more for each day of streak up to a `week`; every `week`th day
+      also pays a rare module and a streak freeze (up to `maxFreezes`), and a freeze covers a missed day. */
+  daily: { epoch: '2026-11-28', rolls: 10, holds: 3, nodules: 3, perDay: 1, week: 7, maxFreezes: 2 },
   /** Offline sounding: while you're away the Auto-sounder keeps rolling at `eff` of its pace, for up to
       `capH` hours; under `minS` seconds away counts as never having left. */
   offline: { eff: 0.5, capH: 8, minS: 60 },

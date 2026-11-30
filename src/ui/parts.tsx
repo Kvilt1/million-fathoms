@@ -7,6 +7,7 @@ import { reelsAt, sizeAt, opensAt } from '../descent/score';
 import { TABLE, LEVELS } from '../descent/levels';
 import { PACING } from '../descent/pacing';
 import { banner } from './ascii';
+import { TIER_MARK } from '../descent/daily';
 
 export const cssVars = (v: Record<string, string>) => v as CSSProperties;
 
@@ -55,7 +56,7 @@ export function Clock() {
 }
 
 /* The last rolls as one line of characters, oldest first: the deeper the tier, the heavier the mark. */
-const MARK = '.:-=+#@';
+const MARK = TIER_MARK;
 export function Hist({ log }: { log: { k: number }[] }) {
   const last = log.slice(0, 26).reverse();
   if (!last.length) return null;

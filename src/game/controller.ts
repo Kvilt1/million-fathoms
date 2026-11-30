@@ -32,12 +32,12 @@ export { D };
 export const DEV = import.meta.env.DEV || /(^|[#&])dev(&|$)/.test(location.hash);
 
 /* ---------- View state for React ---------- */
-export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'winch' | 'rig' | 'contracts' | 'hull' | 'how' | 'settings' | 'levels';
+export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'winch' | 'rig' | 'contracts' | 'hull' | 'dives' | 'how' | 'settings' | 'levels';
 export type { Mode };
 /** The key that opens each drawer tab, shown on the dock's key caps. */
-export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', winch: 'W', rig: 'R', contracts: 'K', hull: 'U', how: 'H', settings: 'O', levels: 'V' };
+export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', winch: 'W', rig: 'R', contracts: 'K', hull: 'U', dives: 'D', how: 'H', settings: 'O', levels: 'V' };
 /** Drawer tabs per mode. Check is Classic's; Descent adds the dev Level table. */
-export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'rig', 'contracts', 'hull', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
+export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'rig', 'contracts', 'hull', 'dives', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
 export type MetaView = { text: string } | { zone: string; fm: number; pct: number; depth?: number };
 /** A haul row. `unknown` (Descent) is a badge that triggered but isn't licensed, so it paid no XP. */
 export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string; unknown?: boolean }
@@ -53,6 +53,7 @@ export interface View {
   /** Descent: the near-miss line, the open flotsam crate, and a counter that drops a new crate down the scene */ near: string | null; crate: CrateView | null; drop: number;
   /** Descent: the depth the reels are showing, which a replay of an older roll can change */ reelDepth: number;
   /** Descent: whether the Auto-sounder is running, and the Logbook of time away */ auto: boolean; logbook: Logbook | null;
+  /** Descent: a session that takes over the console (the Daily Sounding) */ session: 'daily' | null;
   haulTitle: string; haulCount: string;
   haul: null | { rows: HaulRow[]; outranked: Badge[] };
   stamp: { text: string; mythic: boolean; hit: number };
@@ -64,7 +65,7 @@ export interface View {
 }
 export const V: View = {
   mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
-  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0, job: null, archive: 0, pressure: 0, gain: 0, dives: 0, autoOwned: false, at: 1, depth: 1, slack: 0, bonusIn: 9, pity: 0, pityMax: 35, heat: 0, fever: false, crates: 0, tonics: [] }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null, near: null, crate: null, drop: 0, auto: false, logbook: null,
+  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3, holds: 0, holdCap: 1, mulls: 0, mullCap: 3, locked: 0, job: null, archive: 0, pressure: 0, gain: 0, dives: 0, autoOwned: false, at: 1, depth: 1, slack: 0, bonusIn: 9, pity: 0, pityMax: 35, heat: 0, fever: false, crates: 0, tonics: [] }, xpline: null, ghost: null, fire: null, pickOpen: false, mull: null, near: null, crate: null, drop: 0, auto: false, logbook: null, session: null,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',
@@ -86,7 +87,7 @@ export interface Stage {
   useFloors: (d: number) => void;
   celebrate: (r: Result, speed: RunSpeed) => void; showFinal: (r: Result) => void; mythicCard: (r: Result) => Promise<void>;
   refreshStats: () => void; rows: (list: Badge[], isNew: (b: Badge) => boolean, animate: boolean, unknown?: (b: Badge) => boolean) => HaulRow[]; nowKey: () => number;
-  closeDrawer: () => void;
+  closeDrawer: () => void; openDrawer: (tab: Tab) => void;
 }
 
 /* ---------- Engines ---------- */
@@ -297,7 +298,7 @@ function flashZone(t: number) { flashText(TIERS[t].zone, TIERS[t].color); }
 export function rollNext() {
   if (G.busy) { if (V.mull) { Flow.keep(); return; } if (!G.skip) Sound.music?.cue({ type: 'skip' }); G.skip = true; if (G.wake) G.wake(); return; }
   if (V.finish || V.drawer.open || V.pickOpen || V.crate || (V.logbook && V.mode === 'descent')) return;
-  if (V.mode === 'descent') Flow.play(); else play(randomRoll());
+  if (V.mode !== 'descent') play(randomRoll()); else if (V.session === 'daily') Flow.playDaily(); else Flow.play();
 }
 
 /* ---------- Modes and the resting display ---------- */
@@ -323,6 +324,7 @@ function rest() {
 }
 export function setMode(m: Mode) {
   if (G.busy || V.finish || V.mode === m) return;
+  if (m === 'classic') Flow.leaveDaily();
   V.mode = m; saveMode(m); if (m === 'classic') { document.documentElement.classList.remove('fever'); Flow.setAuto(false); } rest(); emit();
 }
 /* ---------- Drawer and settings ---------- */
@@ -360,7 +362,7 @@ function onKeyDown(e: KeyboardEvent) {
   if (V.pickOpen && !open && !fin) { Flow.pickKey(e); return; }
   if (V.crate && !open && !fin) { Flow.crateKey(e); return; }
   if (V.logbook && V.mode === 'descent' && !open && !fin) { if ([' ', 'Enter', 'Escape'].includes(e.key)) { e.preventDefault(); Flow.closeLogbook(); } return; }
-  if (e.key === 'Escape') { if (open) closeDrawer(); else if (fin) document.getElementById('fClose')?.click(); return; }
+  if (e.key === 'Escape') { if (open) closeDrawer(); else if (fin) document.getElementById('fClose')?.click(); else if (V.session && V.mode === 'descent') Flow.leaveDaily(); return; }
   if (open || fin) return;
   if (e.key === ' ' || e.key === 'Enter') {
     if (target.tagName === 'BUTTON' && target.id !== 'btnRoll' && e.key === 'Enter') return;
@@ -393,7 +395,7 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
   initFlow({
     V, G, emit, reduced, Reel, Scene, FX: FXs, Sound, $, wait, toast, flashText, bump, shake, setTier,
     tweenEP, setEP: (v: number) => { setEP(v); epShown = v; }, setHex, scrambleHex, useFloors: (d: number) => { floorDepth = d; },
-    celebrate, showFinal, mythicCard, refreshStats, rows, nowKey: () => ++nowKey, closeDrawer,
+    celebrate, showFinal, mythicCard, refreshStats, rows, nowKey: () => ++nowKey, closeDrawer, openDrawer,
   });
   const boot = () => {
     Reel.measure(); Scene.start();
@@ -409,6 +411,7 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
       choose: Flow.choose, openPick: Flow.openPick, rigBuy: Flow.rigBuy, rigSlot: Flow.rigSlot, rigToggle: Flow.rigToggle,
       lock: Flow.lockReel, mulligan: Flow.mulligan, keep: Flow.keep, get mull() { return V.mull; },
       crate: Flow.crate, get near() { return V.near; }, rerollContract: Flow.rerollC,
+      daily: { start: Flow.startDaily, leave: Flow.leaveDaily, play: Flow.playDaily, pin: Flow.pinDay, get page() { return D.meta.daily; } },
       resurface: Flow.resurface, hull: Flow.hullBuy, setAt: Flow.setAt, setAuto: Flow.setAuto, away: Flow.returned, get logbook() { return V.logbook; }, get auto() { return V.auto; },
       get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; }, get last() { return Flow.last; },
     },

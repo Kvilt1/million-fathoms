@@ -1,9 +1,10 @@
 /* Descent's heads-up lines: the currency strip and rig strip under the controls, and the XP line under
    the EP counter. */
-import { fmt } from '../../game/score';
+import { fmt, TIERS } from '../../game/score';
 import { useGame, openDrawer } from '../../game/controller';
 import { fmtS } from '../../descent/economy';
-import { openPick, mulligan, keep, crate, setAuto } from '../../descent/flow';
+import { openPick, mulligan, keep, crate, setAuto, leaveDaily, D } from '../../descent/flow';
+import { dailyTotal, holdsLeft, TIER_MARK } from '../../descent/daily';
 import { MOD } from '../../descent/modules';
 import { PACING } from '../../descent/pacing';
 
@@ -31,6 +32,7 @@ export function Hooks() {
 export function DHud() {
   const { V } = useGame();
   const h = V.dh, f = V.fire;
+  if (V.session === 'daily') return <DailyHud />;
   return (
     <div className="dhud" id="dHud">
       <Hooks />
@@ -58,6 +60,19 @@ export function DHud() {
         <span className="mbar" aria-hidden="true" />
       </span>}
       {V.ghost && <span className="ghost" id="ghost">{V.ghost}</span>}
+    </div>
+  );
+}
+
+/** The Daily Sounding's strip: daily #3 · 4/10 · 1,234,567 EP · holds 2/3 · the marks so far. */
+function DailyHud() {
+  const pg = D.meta.daily, P = PACING.daily, left = holdsLeft(D);
+  return (
+    <div className="dhud daily" id="dHud">
+      <span className="chip gold" id="hDaily">daily #{pg.no} · {pg.rolls.length}/{P.rolls} · <b>{fmt(dailyTotal(D))}</b> EP</span>
+      <span className={'chip' + (pg.lock.length ? ' held' : '')} id="hDHolds" title="Click a reel or press Shift+1 to Shift+7 to keep its digit for the next number">holds <b>{left}/{P.holds}</b>{pg.lock.length > 0 && <> · {pg.lock.length} locked</>}</span>
+      <span className="dmarks" id="hDMarks" aria-label="Tiers so far">{pg.rolls.map((r, i) => <i key={i} style={{ color: TIERS[r.k].color }}>{TIER_MARK[r.k]}</i>)}{Array.from({ length: Math.max(0, P.rolls - pg.rolls.length) }, (_, i) => <i key={'e' + i} className="todo">_</i>)}</span>
+      <button className="chip" id="hDLeave" onClick={() => leaveDaily()}>[esc] back to the dive</button>
     </div>
   );
 }
