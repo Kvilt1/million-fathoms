@@ -13,11 +13,12 @@ import { Row, Outranked, Ladder, Now, LevelBar, DepthLadder, Box, Logo, Clock, H
 import { DHud, XpLine } from './descent/Hud';
 import { Drawer } from './Drawer';
 import { Finish } from './Finish';
+import { PickModal } from './descent/Pick';
 
 const SPEEDS: [Speed, string][] = [['show', 'Normal'], ['fast', 'Fast']];
 const DSPEEDS: [DSpeed, string, string][] = [['show', 'Normal', ''], ['fast', 'Fast', 'w5'], ['turbo', 'Turbo', 'w10']];
 const MODES: [Mode, string][] = [['classic', 'Classic'], ['descent', 'Descent']];
-const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', how: 'How', settings: 'Settings', levels: 'Levels' };
+const DOCK: Record<string, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check', winch: 'Winch', rig: 'Rig', how: 'How', settings: 'Settings', levels: 'Levels' };
 
 export function App() {
   const { V, S, D } = useGame();
@@ -115,6 +116,7 @@ export function App() {
               {k === 'codex' && <em id="dockBadges">{found}/233</em>}
               {k === 'sets' && <em id="dockSets">{setsComplete(desc ? D.meta.badges : S.badges)}/16</em>}
               {k === 'winch' && <em id="dockSalv">{fmtS(V.dh.salvage)}</em>}
+              {k === 'rig' && <em id="dockRig">{V.dh.modules.length}/{V.dh.slots}</em>}
               {k === 'check' && <span className="lg"> a number</span>}
               {k === 'how' && <span className="lg"> it scores</span>}
             </button>
@@ -128,6 +130,7 @@ export function App() {
       <div className="sr" aria-live="polite" id="live">{V.live}</div>
       <Drawer />
       <Finish />
+      <PickModal />
     </>
   );
 }

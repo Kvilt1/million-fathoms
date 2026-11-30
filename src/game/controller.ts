@@ -31,12 +31,12 @@ export { D };
 export const DEV = import.meta.env.DEV || /(^|[#&])dev(&|$)/.test(location.hash);
 
 /* ---------- View state for React ---------- */
-export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'winch' | 'how' | 'settings' | 'levels';
+export type Tab = 'log' | 'codex' | 'sets' | 'check' | 'winch' | 'rig' | 'how' | 'settings' | 'levels';
 export type { Mode };
 /** The key that opens each drawer tab, shown on the dock's key caps. */
-export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', winch: 'W', how: 'H', settings: 'O', levels: 'V' };
+export const HOTKEY: Record<Tab, string> = { log: 'L', codex: 'B', sets: 'S', check: 'C', winch: 'W', rig: 'R', how: 'H', settings: 'O', levels: 'V' };
 /** Drawer tabs per mode. Check is Classic's; Descent adds the dev Level table. */
-export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
+export const tabsFor = (m: Mode): Tab[] => m === 'classic' ? ['log', 'codex', 'sets', 'check', 'how', 'settings'] : ['winch', 'rig', 'log', 'codex', 'sets', 'how', 'settings', ...(DEV ? ['levels' as const] : [])];
 export type MetaView = { text: string } | { zone: string; fm: number; pct: number; depth?: number };
 /** A haul row. `unknown` (Descent) is a badge that triggered but isn't licensed, so it paid no XP. */
 export interface HaulRow { b: Badge; isNew: boolean; animate: boolean; key: string; unknown?: boolean }
@@ -48,6 +48,7 @@ export interface LevelView { level: number; depth: number; have: number; need: n
 export interface View {
   mode: Mode; lvl: LevelView; gain: { key: number; xp: number } | null;
   /** Descent: the HUD's shown values, the last roll's XP line, and Sonar's rejected numbers */ dh: DHud; xpline: XpLine | null; ghost: string | null;
+  /** Descent: the module firing right now, and whether the level-up pick is open */ fire: { id: string; text: string; key: number } | null; pickOpen: boolean;
   /** Descent: the depth the reels are showing, which a replay of an older roll can change */ reelDepth: number;
   haulTitle: string; haulCount: string;
   haul: null | { rows: HaulRow[]; outranked: Badge[] };
@@ -60,7 +61,7 @@ export interface View {
 }
 export const V: View = {
   mode: loadMode(), lvl: { level: 1, depth: 1, have: 0, need: 1, maxed: false, snap: true }, gain: null, reelDepth: 1,
-  dh: { salvage: 0, luck: 1, mult: 1, per: 1200 }, xpline: null, ghost: null,
+  dh: { salvage: 0, luck: 1, mult: 1, per: 1200, nodules: 0, picks: 0, modules: [], slots: 3 }, xpline: null, ghost: null, fire: null, pickOpen: false,
   haulTitle: 'Depth chart', haulCount: 'EP needed', haul: null, stamp: { text: '', mythic: false, hit: 0 },
   meta: { text: '0 to 1,000,000. Every roll counts.' }, now: null, rollLabel: 'Roll',
   drawer: { open: false, tab: 'log', checkN: null }, finish: null, toasts: [], live: '',
@@ -82,6 +83,7 @@ export interface Stage {
   useFloors: (d: number) => void;
   celebrate: (r: Result, speed: RunSpeed) => void; showFinal: (r: Result) => void; mythicCard: (r: Result) => Promise<void>;
   refreshStats: () => void; rows: (list: Badge[], isNew: (b: Badge) => boolean, animate: boolean, unknown?: (b: Badge) => boolean) => HaulRow[]; nowKey: () => number;
+  closeDrawer: () => void;
 }
 
 /* ---------- Engines ---------- */
@@ -291,7 +293,7 @@ function flashText(text: string, color: string, big = false) {
 function flashZone(t: number) { flashText(TIERS[t].zone, TIERS[t].color); }
 export function rollNext() {
   if (G.busy) { if (!G.skip) Sound.music?.cue({ type: 'skip' }); G.skip = true; if (G.wake) G.wake(); return; }
-  if (V.finish || V.drawer.open) return;
+  if (V.finish || V.drawer.open || V.pickOpen) return;
   if (V.mode === 'descent') Flow.play(); else play(randomRoll());
 }
 
@@ -352,12 +354,14 @@ function onKeyDown(e: KeyboardEvent) {
   const target = e.target as HTMLElement;
   if (target.matches('input, select, textarea')) { if (e.key === 'Escape') { target.blur(); if (V.drawer.open) closeDrawer(); } return; }
   const open = V.drawer.open, fin = !!V.finish;
+  if (V.pickOpen && !open && !fin) { Flow.pickKey(e); return; }
   if (e.key === 'Escape') { if (open) closeDrawer(); else if (fin) document.getElementById('fClose')?.click(); return; }
   if (open || fin) return;
   if (e.key === ' ' || e.key === 'Enter') {
     if (target.tagName === 'BUTTON' && target.id !== 'btnRoll' && e.key === 'Enter') return;
     e.preventDefault(); $('btnRoll').classList.add('down'); Sound.init(); rollNext();
   } else if (e.key === 'm' || e.key === 'M') { $('btnSound').click(); }
+  else if ((e.key === 'p' || e.key === 'P') && V.mode === 'descent') { Flow.openPick(); }
   else if (!e.metaKey && !e.ctrlKey && !e.altKey && (Object.keys(HOTKEY) as Tab[]).some(k => HOTKEY[k] === e.key.toUpperCase() && tabsFor(V.mode).includes(k) && (openDrawer(k), true))) { /* opened */ }
   else if (e.key >= '1' && e.key <= (V.mode === 'descent' ? '3' : '2')) { setSpeed((['show', 'fast', 'turbo'] as const)[+e.key - 1]); }
 }
@@ -380,7 +384,7 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
   initFlow({
     V, G, emit, reduced, Reel, Scene, FX: FXs, Sound, $, wait, toast, flashText, bump, shake, setTier,
     tweenEP, setEP: (v: number) => { setEP(v); epShown = v; }, setHex, scrambleHex, useFloors: (d: number) => { floorDepth = d; },
-    celebrate, showFinal, mythicCard, refreshStats, rows, nowKey: () => ++nowKey,
+    celebrate, showFinal, mythicCard, refreshStats, rows, nowKey: () => ++nowKey, closeDrawer,
   });
   const boot = () => {
     Reel.measure(); Scene.start();
@@ -393,6 +397,7 @@ export function start(els: { scene: HTMLCanvasElement; fx: HTMLCanvasElement; re
     play, scoreRoll, Sound, highlight, badgeMs, get state() { return S; }, get game() { return G; },
     descent: {
       scoreAt, setMode, jump: Flow.jump, give: Flow.give, licence: Flow.licence, buy: Flow.buy, levels: TABLE,
+      choose: Flow.choose, openPick: Flow.openPick, rigBuy: Flow.rigBuy, rigSlot: Flow.rigSlot, rigToggle: Flow.rigToggle,
       get state() { return D; }, get mode() { return V.mode; }, get xpline() { return V.xpline; }, get last() { return Flow.last; },
     },
   } });

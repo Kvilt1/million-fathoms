@@ -193,11 +193,52 @@ canvas#fx { pointer-events: none; z-index: 40; }
 .xpline { font-size: 17px; line-height: 1.1; min-height: 1.1em; color: var(--dim); white-space: nowrap; overflow: hidden; max-width: 100%; }
 .xpline b { color: var(--ink); }
 .xpline b.xp { color: var(--amber-hi); text-shadow: var(--glow); }
+/* MULT 10 and up: the XP line catches fire, flickering ASCII flames on both sides */
+.xpline.fire b.m, .xpline.fire b.xp { color: var(--red); text-shadow: 0 0 10px color-mix(in srgb, var(--red) 70%, transparent); }
+.xpline.fire::before, .xpline.fire::after { content: "^~^ "; color: var(--red); animation: flick .36s steps(1) infinite; }
+.xpline.fire::after { content: " ^~^"; animation-delay: -.18s; }
+@keyframes flick { 50% { content: "~^~ "; color: var(--amber-hi); } }
 /* Descent: the currency strip under the controls */
 .dhud { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 2px 16px; max-width: min(640px, 100%); font-size: 17px; color: var(--dim); }
 .dhud .chip::before { content: none; }
 .dhud b { color: var(--amber-hi); }
 .dhud .ghost { color: var(--faint); font-style: italic; }
+.dhud .pickw { color: var(--bg); background: var(--amber); padding: 0 6px; animation: pickw 1.2s steps(1) infinite; }
+@keyframes pickw { 50% { color: var(--amber-hi); background: none; outline: 1px dashed var(--amber); } }
+.dhud .pickw:hover { background: var(--amber-hi); color: var(--bg); }
+/* The rig strip: slotted modules, the firing one in inverse video with what it added */
+.rigstrip { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 8px; cursor: pointer; }
+.rigstrip .k { color: var(--faint); }
+.rigstrip .rm { color: var(--dim); }
+.rigstrip .rm::before { content: "["; color: var(--line); } .rigstrip .rm::after { content: "]"; color: var(--line); }
+.rigstrip .rm.rare { color: var(--t3); }
+.rigstrip .rm.empty { color: var(--faint); }
+.rigstrip .rm.on { color: var(--bg); background: var(--amber-hi); }
+.rigstrip .rm.on b { color: var(--bg); }
+/* The Rig pane: module cards */
+.mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.mod { display: grid; gap: 3px; align-content: start; padding: 6px 10px 6px; background: var(--well); border-left: 2px solid var(--line); }
+.mod.rare { border-left-color: var(--t3); }
+.mod .nm { font-size: 21px; color: var(--amber-hi); }
+.mod.rare .nm { color: var(--t3); }
+.mod .rar { font-size: 15px; color: var(--dim); }
+.mod .ds { font-size: 16px; color: var(--dim); line-height: 1.15; }
+.mod .btn { justify-self: end; margin-top: 4px; font-size: 16px; padding: 2px 8px 0; }
+.mod.empty { color: var(--faint); place-items: center; min-height: 60px; border-left-style: dashed; }
+/* The level-up pick: three ASCII cards over the console */
+.pick { position: fixed; z-index: 54; inset: 0; display: grid; place-items: center; padding: 16px; background: #040302d9; }
+.pick[hidden] { display: none; }
+.pick .pk { position: relative; display: grid; gap: 12px; justify-items: center; width: min(860px, 100%); box-sizing: border-box; padding: 1.6em 3ch 1.2em; background: var(--panel); box-shadow: 10px 10px 0 #000a; animation: pop .3s steps(5, end); }
+.pcards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; }
+.pcard { position: relative; display: grid; gap: 6px; align-content: start; text-align: left; padding: 10px 12px 12px; min-height: 150px; background: var(--well); border: 1px dashed var(--line); color: var(--ink); }
+.pcard:hover, .pcard:focus-visible { border-style: solid; border-color: var(--amber); outline: none; background: color-mix(in srgb, var(--amber) 8%, var(--well)); }
+.pcard .k { font-size: 15px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+.pcard .nm { font-size: 24px; line-height: 1.05; color: var(--amber-hi); }
+.pcard.rare .nm, .pcard.rare .k { color: var(--t3); }
+.pcard.pc-licence .nm { color: var(--t2); }
+.pcard .ds { font-size: 16px; line-height: 1.15; color: var(--dim); }
+.pick .pnote { margin: 0; color: var(--faint); font-size: 16px; }
+.pick .row-btns { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
 
 /* The badge being revealed: a log line that prints itself. */
 .now { display: grid; justify-items: center; gap: 4px; width: 100%; animation: nowin .16s steps(2, end); }
@@ -510,6 +551,9 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 20px; border: 0; bord
   .lvl-sub { font-size: 14px; letter-spacing: 0; }
   .dhud { font-size: 15px; gap: 0 10px; }
   .dhud .ghost { display: none; }
+  .pcards { grid-template-columns: 1fr; gap: 8px; }
+  .pcard { min-height: 0; }
+  .pick .pk { padding: 1.4em 2ch 1em; max-height: 100%; overflow: auto; }
   .xpline { font-size: 15px; }
   .seg button small { display: none; }
   .lvl::before, .lvl::after { top: 26px; }
@@ -526,5 +570,5 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 20px; border: 0; bord
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
   .machine::after { display: none; }
   .app.shake { animation: none !important; }
-  .cur, .roll #rollLabel::after, .finish .eyebrow, .new, .reel.tense { animation: none !important; }
+  .cur, .roll #rollLabel::after, .finish .eyebrow, .new, .reel.tense, .xpline.fire::before, .xpline.fire::after, .dhud .pickw { animation: none !important; }
 }

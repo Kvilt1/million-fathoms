@@ -11,7 +11,10 @@ import { loadDescent, saveDescent, saveDescentNow, migrated } from './save';
 import { freshSave, type DSave, type ShopId } from './state';
 import { buyShop, buyLicence, grantLicence, licenceCost, isLicensed, speedOf, speedsOf, winchFactor, luckOf, fmtS } from './economy';
 import { chooseNumber, type Dice, type Sounding } from './sounding';
-import { settleRoll, multOf, termsFor, typicalXp, type Breakdown } from './settle';
+import { settleRoll, multOf, termsFor, typicalXp, type Breakdown, type Term } from './settle';
+import { fireText, MOD, type ModId } from './modules';
+import { takePick, rerollPick, fillOffers, buyModule, rerollOffers, buySlot, toggleSlot, slotsOf } from './picks';
+import { PACING } from './pacing';
 import type { Stage } from '../game/controller';
 
 /** Descent progress. Reassigned on a reset, so read it through this live binding. */
@@ -20,7 +23,7 @@ const saveD = () => saveDescent(D);
 let st: Stage;
 export function initFlow(stage: Stage) {
   st = stage;
-  if (migrated) setTimeout(() => { st.toast(`Descent 2.0: your old dive became ${migrated} Pressure, +${migrated * 2}% XP for good`); st.emit(); }, 900);
+  if (migrated) setTimeout(() => { st.toast(`Descent 2.0: your old dive became ${migrated} Pressure (+${migrated * 2}% XP for good) and ${D.meta.nodules} Nodules`); st.emit(); }, 900);
 }
 
 /** The secure generator, as Dice: Classic's rejection-sampled roll for numbers, and a uniform fraction. */
@@ -28,10 +31,15 @@ const u32 = new Uint32Array(1);
 const LIVE: Dice = { draw: rollAt, rng: () => { crypto.getRandomValues(u32); return u32[0] / 2 ** 32; } };
 
 /* ---------- The HUD: shown values, refreshed when the animation reaches them ---------- */
-export interface DHud { salvage: number; luck: number; mult: number; /** XP of a typical roll now */ per: number }
+export interface DHud {
+  salvage: number; luck: number; mult: number; /** XP of a typical roll now */ per: number;
+  nodules: number; /** picks waiting */ picks: number; /** slotted modules, and how many slots there are */ modules: ModId[]; slots: number;
+}
 /** The last roll's XP line: paid EP × MULT = XP. */
 export interface XpLine { base: number; mult: number; xp: number }
-export function syncHud() { st.V.dh = { salvage: D.run.salvage, luck: luckOf(D), mult: multOf(termsFor(D)), per: typicalXp(D) }; }
+export function syncHud() {
+  st.V.dh = { salvage: D.run.salvage, luck: luckOf(D), mult: multOf(termsFor(D)), per: typicalXp(D), nodules: D.meta.nodules, picks: D.run.picks.length, modules: [...D.run.modules], slots: slotsOf(D) };
+}
 function showLvl(p: Progress, snap: boolean) { st.V.lvl = { ...bar(p), level: p.level, depth: p.depth, maxed: maxed(p), snap }; }
 const ghostLine = (s: Sounding) => s.ghosts.length ? `sonar kept ${fmt(s.n)} over ${s.ghosts.map(g => fmt(g.n)).join(', ')}` : null;
 const musicSpeed = (s: DSpeed) => s === 'show' ? 'show' as const : 'fast' as const;
@@ -56,7 +64,7 @@ export async function play(force: number | null = null, { preview = false, depth
   const snd: Sounding = force != null ? { n: force, r: scoreAt(force, d), ghosts: [], luck: 1 } : chooseNumber(D, d, LIVE);
   const r = snd.r, n = snd.n;
   // Settle first, then animate what it paid. A replay settles a throwaway copy so its XP line still shows.
-  const b = settleRoll(preview ? structuredClone(D) : D, r, { dt });
+  const b = settleRoll(preview ? structuredClone(D) : D, r, { dt, rng: LIVE.rng });
   if (!preview) last = b;
   // The lead sinks with the XP the roll pays, so unknown signals don't move it.
   const top = d - 1, zoneOf = (paid: number) => leadU(b.before.xp + (preview ? 0 : paid * b.mult), d);
@@ -81,6 +89,7 @@ export async function play(force: number | null = null, { preview = false, depth
     Scene.sink(top + .05, 6); if (speed === 'show' && !G.skip) Sound.plunge();
     await reveal(b, speed, zoneOf);
     Reel.highlight(n, null); V.now = null;
+    await tick(b, speed);
     if (G.skip) st.tweenEP(r.total, 0);
   }
   return finish(b, speed, preview);
@@ -124,6 +133,27 @@ async function reveal(b: Breakdown, speed: DSpeed, zoneOf: (paid: number) => num
   }
 }
 
+/* The modules fire in slot order after the badges: base modules add EP to the paid line, then MULT ticks
+   up one module at a time, each lighting its chip in the rig strip. */
+let fireKey = 0;
+async function tick(b: Breakdown, speed: DSpeed) {
+  const { V, G, Sound } = st;
+  if (!b.fires.length || G.skip) return;
+  const wf = winchFactor(D), statics: Term[] = b.terms.slice(0, b.terms.length - b.fires.filter(f => f.kind !== 'base').length), mods: Term[] = [];
+  let base = b.paidEp, i = 0;
+  for (const f of b.fires) {
+    if (G.skip) break;
+    if (f.kind === 'base') base += f.v; else mods.push({ src: f.src, kind: f.kind, v: f.v });
+    const mult = multOf([...statics, ...mods]);
+    V.fire = { id: f.id, text: fireText(f), key: ++fireKey };
+    V.xpline = { base, mult, xp: Math.round(base * mult) }; st.emit();
+    if (speed === 'show') Sound.ping(Math.min(6, 2 + i), 1); else if (i % 2 === 0) Sound.blip(1);
+    i++;
+    await st.wait(DESCENT[speed].tick * wf);
+  }
+  V.fire = null;
+}
+
 async function finish(b: Breakdown, speed: RunSpeed, preview: boolean) {
   const { V, G, Scene, Sound } = st, r = b.r, instant = speed === 'instant';
   if (!instant) Sound.music?.cue({ type: 'result', tier: r.tier, u: r.u, best: !preview && b.best, fresh: preview ? 0 : b.fresh.size, sets: preview ? 0 : b.doneSets.length, firstTier: false, speed: musicSpeed(speed), preview });
@@ -139,13 +169,15 @@ async function finish(b: Breakdown, speed: RunSpeed, preview: boolean) {
   syncHud(); G.busy = false; V.rollLabel = 'Roll';
   st.emit();
   if (r.tier === 6 && !instant && !preview) await st.mythicCard(r);
+  if (b.picks && !instant && !preview) openPick();
 }
 
 function notify(b: Breakdown) {
   const r = b.r, { Sound } = st;
   const rares = [...b.fresh].map(nm => r.earned.find(x => x.name === nm)!).filter(x => x.tier >= 2).sort((x, y) => y.ep - x.ep);
-  if (rares.length) { st.toast(`New ${BADGE_TIERS[rares[0].tier]} badge: ${rares[0].name}`); Sound.fresh(); }
-  else if (b.fresh.size >= 1) { st.toast(b.fresh.size === 1 ? `New badge: ${[...b.fresh][0]}` : `${b.fresh.size} new badges`); Sound.fresh(); }
+  const nod = b.nodules ? ` · +${b.nodules} Nodule${b.nodules === 1 ? '' : 's'}` : '';
+  if (rares.length) { st.toast(`New ${BADGE_TIERS[rares[0].tier]} badge: ${rares[0].name}${nod}`); Sound.fresh(); }
+  else if (b.fresh.size >= 1) { st.toast((b.fresh.size === 1 ? `New badge: ${[...b.fresh][0]}` : `${b.fresh.size} new badges`) + nod); Sound.fresh(); }
   if (b.best) st.toast(`New best at depth ${r.d}: ${fmt(r.total)} EP`);
   b.doneSets.forEach(x => { st.toast(`Set complete: ${x.name}`); Sound.fanfareSet(); });
   for (const e of b.events) {
@@ -204,7 +236,7 @@ async function levelMoment(e: LevelEvent, T: (typeof DESCENT)['show']) {
 /* ---------- The resting console ---------- */
 export function rest() {
   const { V, Reel, Scene } = st;
-  V.now = null; V.gain = null; V.xpline = null; V.ghost = null; Reel.highlight(0, null);
+  V.now = null; V.gain = null; V.xpline = null; V.ghost = null; V.fire = null; Reel.highlight(0, null);
   Reel.setCount(reelsAt(D.run.depth)); V.reelDepth = D.run.depth; st.refreshStats(); showLvl(D.run, true); syncHud();
   const last = D.meta.last;
   if (last) {
@@ -241,6 +273,57 @@ export function licence(name: string) {
   st.emit();
   return true;
 }
+/* ---------- Picks and the Rig ---------- */
+/** Open the oldest waiting pick, if there is one and nothing else is busy. */
+export function openPick() {
+  const { V, G } = st;
+  if (!D.run.picks.length || G.busy || V.finish || V.mode !== 'descent') return false;
+  if (V.drawer.open) st.closeDrawer();
+  V.pickOpen = true; st.Sound.ui(); st.emit();
+  return true;
+}
+export function closePick() { st.V.pickOpen = false; st.emit(); }
+/** Take card i of the open pick. The next waiting pick opens straight after. */
+export function choose(i: number) {
+  const c = takePick(D, i);
+  if (!c) return false;
+  const { Sound } = st;
+  Sound.fresh();
+  st.toast(c.t === 'module' ? `Module: ${MOD[c.id].name}${D.run.stash.includes(c.id) ? ' (Rig full: it waits in the stash)' : ''}`
+    : c.t === 'licence' ? `Licensed: ${c.name}` : c.t === 'salvage' ? `+${fmtS(c.v)} Salvage` : `Run stat: ${statText(c.stat, c.v)}`);
+  syncHud(); saveD();
+  if (!D.run.picks.length) st.V.pickOpen = false;
+  if (st.V.mode === 'descent' && !st.G.busy) rest();
+  st.emit();
+  return true;
+}
+export function reroll() {
+  if (!rerollPick(D, LIVE.rng)) { st.toast(`A reroll costs ${PACING.picks.reroll} Nodule`); st.emit(); return false; }
+  st.Sound.ui(); syncHud(); saveD(); st.emit();
+  return true;
+}
+export const statText = (stat: string, v: number) => stat === 'luck' ? `+${v} Luck` : stat === 'mult' ? `+${v} MULT` : `+${Math.round(v * 100)}% Salvage`;
+/** Keys while a pick is open: 1 to 3 take a card, R rerolls, Esc puts it off. */
+export function pickKey(e: KeyboardEvent) {
+  if (e.key >= '1' && e.key <= '3') { e.preventDefault(); choose(+e.key - 1); }
+  else if (e.key === 'r' || e.key === 'R') reroll();
+  else if (e.key === 'Escape') closePick();
+  else if (e.key === ' ' || e.key === 'Enter') { if ((e.target as HTMLElement).tagName !== 'BUTTON') e.preventDefault(); }
+}
+/** The Rig shop shows offers once it's opened. */
+export function rigOffers() { if (D.run.offers.length < PACING.rig.offers) { fillOffers(D, LIVE.rng); saveD(); st.emit(); } }
+function rigDone(ok: boolean, fail: string) {
+  if (!ok) { st.toast(fail); st.emit(); return false; }
+  st.Sound.ui(); syncHud(); saveD();
+  if (st.V.mode === 'descent' && !st.G.busy) rest();
+  st.emit();
+  return true;
+}
+export const rigBuy = (id: ModId) => !st.G.busy && rigDone(buyModule(D, id, LIVE.rng), 'Not enough Nodules');
+export const rigReroll = () => !st.G.busy && rigDone(rerollOffers(D, LIVE.rng), `A reroll costs ${PACING.rig.reroll} Nodule`);
+export const rigSlot = () => !st.G.busy && rigDone(buySlot(D), 'Not enough Nodules');
+export const rigToggle = (id: ModId) => !st.G.busy && rigDone(toggleSlot(D, id), 'Every slot is full. Unslot a module first');
+
 /** Pick a Descent speed; one the Winch hasn't unlocked yet is refused. */
 export function setSpeed(v: DSpeed) {
   if (!speedsOf(D).includes(v)) { st.toast(v === 'fast' ? 'Fast unlocks at Winch level 5' : 'Turbo unlocks at Winch level 10'); st.emit(); return; }
@@ -263,8 +346,10 @@ export function jump(level: number, into = 0) {
   st.emit();
 }
 /** Dev and tests: hand out currencies and upgrades. */
-export function give(o: { salvage?: number; pressure?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all' }) {
+export function give(o: { salvage?: number; pressure?: number; nodules?: number; shop?: Partial<Record<ShopId, number>>; licences?: string[] | 'all'; modules?: ModId[] }) {
   if (o.salvage) D.run.salvage += o.salvage;
+  if (o.nodules) D.meta.nodules += o.nodules;
+  if (o.modules) { D.run.modules = o.modules.filter(id => MOD[id]).slice(0, slotsOf(D)); D.run.stash = D.run.stash.filter(id => !D.run.modules.includes(id)); }
   if (o.licences) (o.licences === 'all' ? [...BY_NAME.keys()] : o.licences).forEach(n => BY_NAME.has(n) && grantLicence(D, n));
   if (o.pressure) { D.meta.pressure += o.pressure; D.meta.pressureEarned += o.pressure; }
   if (o.shop) Object.assign(D.run.shop, o.shop);

@@ -6,6 +6,9 @@ import { LEVELS, depthOf, gain } from './levels';
 import { PACING } from './pacing';
 import { freshSave, type DSave, type DLog, type DBest } from './state';
 import { BY_NAME } from '../game/score';
+import { isModId, type ModId } from './modules';
+import { cardOk } from './picks';
+import { PACING as P } from './pacing';
 
 export const DESCENT_KEY = 'million-fathoms-descent-v2';
 export const V1_KEY = 'million-fathoms-descent-v1';
@@ -56,6 +59,14 @@ export function parseDescent(raw: string | null): DSave {
     for (const k of Object.keys(r.shop) as (keyof typeof r.shop)[]) r.shop[k] = Math.min(PACING.shop[k].max, Math.floor(r.shop[k]));
     const rawLic = isObj(p.run) && Array.isArray(p.run.licences) ? p.run.licences : r.licences;
     r.licences = [...new Set(rawLic.filter((n: unknown): n is string => typeof n === 'string' && BY_NAME.has(n)))]; r.bought = Math.floor(r.bought);
+    // modules: known ids, each owned once, no more slotted than there are slots
+    const mods = (v: unknown, seen: Set<ModId>) => (Array.isArray(v) ? v : []).filter((id): id is ModId => isModId(id) && !seen.has(id) && !!seen.add(id));
+    const seen = new Set<ModId>(); r.modules = mods(r.modules, seen); r.stash = mods(r.stash, seen); r.offers = mods(r.offers, new Set(seen));
+    m.slots = Math.min(P.rig.max - P.rig.start, Math.floor(m.slots)); m.nodules = Math.floor(m.nodules);
+    const room = P.rig.start + m.slots; if (r.modules.length > room) { r.stash.unshift(...r.modules.slice(room)); r.modules = r.modules.slice(0, room); }
+    r.picks = (Array.isArray(r.picks) ? r.picks : []).filter(p => isObj(p) && (p.kind === 'level' || p.kind === 'reel') && typeof p.level === 'number' && Array.isArray(p.cards) && p.cards.length > 0 && p.cards.every(cardOk)).slice(0, LEVELS);
+    r.found = [...new Set((Array.isArray(r.found) ? r.found : []).filter((n: unknown): n is string => typeof n === 'string' && BY_NAME.has(n)))];
+    r.streak = Math.floor(r.streak);
     m.log = m.log.filter(isLog).slice(0, 300).map(l => ({ ...l, x: typeof l.x === 'number' ? l.x : l.t }));
     m.best = Object.fromEntries(Object.entries(m.best).filter(([k, b]) => /^[1-6]$/.test(k) && isBest(b)));
     m.badges = Object.fromEntries(Object.entries(m.badges).filter(([, v]) => typeof v === 'number' && v > 0));
@@ -71,8 +82,9 @@ export const serializeDescent = (d: DSave) => JSON.stringify(d);
 
 /** Pressure for some run XP: floor(cbrt(XP ÷ pressureDiv)). */
 export const pressureFor = (xp: number) => Math.floor(Math.cbrt(Math.max(0, xp) / PACING.pressureDiv) + 1e-9);
-/** Convert a Descent v1 save: a fresh dive, the old badges, bests and stats kept, and the old XP turned
-    into starting Pressure (at least 1 for anyone who rolled). Null if there's nothing worth converting. */
+/** Convert a Descent v1 save: a fresh dive, the old badges, bests and stats kept, the old XP turned into
+    starting Pressure (at least 1 for anyone who rolled), and the Nodules those badges' first finds would
+    have paid. Null if there's nothing worth converting. */
 export function migrateV1(raw: string | null): { save: DSave; pressure: number } | null {
   if (!raw) return null;
   try {
@@ -83,6 +95,7 @@ export function migrateV1(raw: string | null): { save: DSave; pressure: number }
     } }));
     const pressure = Math.max(1, pressureFor(typeof p.xp === 'number' ? p.xp : 0));
     s.meta.pressure = s.meta.pressureEarned = pressure;
+    s.meta.nodules = Object.keys(s.meta.badges).length * P.nodules.perFind;
     return { save: s, pressure };
   } catch { return null; }
 }

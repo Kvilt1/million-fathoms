@@ -19,6 +19,8 @@ import { salvageBase, shopCost, buyShop, luckOf, speedsOf, speedOf, winchFactor,
 import { chooseNumber, seededDice, soundings, seeded } from '../src/descent/sounding';
 import { settleRoll, multOf, termsFor } from '../src/descent/settle';
 import { runBot } from '../src/descent/bot';
+import { fireAll, MODULES, MOD_IDS, type ModCtx, type ModId } from '../src/descent/modules';
+import { drawPick, takePick, rerollPick, slotsOf, slotCost, buySlot, buyModule, fillOffers, toggleSlot, addModule, salvageBundle } from '../src/descent/picks';
 import { descentRollMs, dHold } from '../src/game/timing';
 
 const fails: string[] = [];
@@ -143,25 +145,95 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
 /* ---------- Settling a roll ---------- */
 {
   const s = freshSave(), r = scoreAt(7, 1);
-  const b = settleRoll(s, r, { dt: 5 }), ep = (nm: string) => r.paid.find(x => x.name === nm)!.ep;
+  const b = settleRoll(s, r, { dt: 5, rng: seeded(1) }), ep = (nm: string) => r.paid.find(x => x.name === nm)!.ep;
   ok(b.base === ep('Odd') + ep('Seven') && [...b.lic].sort().join() === 'Odd,Seven' && r.total > b.base, `only licensed badges pay: 7 at depth 1 is ${r.total} EP, ${b.base} of it licensed (Odd and Seven)`);
   ok(b.mult === 1 && b.xp === b.base && s.run.xp === b.xp && s.meta.rolls === 1 && s.run.rolls === 1, `a roll pays its licensed EP as XP at MULT 1 (${b.xp})`);
   // a licensed badge outranked by an unlicensed one in its family pays nothing
   let n = 0; while (!scoreAt(n, 3).outranked.length) n++;
   const ro = scoreAt(n, 3), lo = freshSave(); lo.run.licences = [ro.outranked[0].name];
-  const bo = settleRoll(lo, ro, { dt: 0 });
+  const bo = settleRoll(lo, ro, { dt: 0, rng: seeded(1) });
   ok(bo.base === 0 && bo.xp === 0 && !bo.lic.size && bo.salvage >= 1, `${ro.outranked[0].name} on ${n} is outranked in its family, so licensing it pays nothing (Salvage still does)`);
   const all = freshSave(); all.run.licences = BADGES_AT[0].map(x => x.name);
-  ok(settleRoll(all, scoreAt(7, 1), { dt: 0 }).base === r.total, 'with every badge licensed, XP is the full EP');
+  ok(settleRoll(all, scoreAt(7, 1), { dt: 0, rng: seeded(1) }).base === r.total, 'with every badge licensed, XP is the full EP');
   s.run.licences = BADGES_AT[0].map(x => x.name);
   ok(b.salvage === salvageBase(r.total, 1) && s.run.salvage === b.salvage && s.meta.log[0].x === b.xp && s.meta.badges['Single Digit'] === 1 && b.fresh.has('Single Digit'), 'it pays Salvage, logs the XP and records badges');
   s.run.shop.ballast = 5; s.meta.pressureEarned = 10;
   ok(Math.abs(multOf(termsFor(s)) - 1.5 * 1.2) < 1e-9, 'MULT = (1 + 0.1 × Ballast) × (1 + 0.02 × Pressure)');
-  const b2 = settleRoll(s, scoreAt(7, 1), { dt: 1 });
+  const b2 = settleRoll(s, scoreAt(7, 1), { dt: 1, rng: seeded(1) });
   ok(b2.xp === Math.round(r.total * 1.8) && !b2.fresh.size && s.run.play === 6, 'XP is EP × MULT, and play time adds up');
   const huge = scoreAt(7, 1), one = { ...huge.paid.find(x => x.name === 'Seven')!, ep: TABLE[6].start + 5 };
-  const big = freshSave(); const g = settleRoll(big, { ...huge, paid: [one], total: one.ep } as ReturnType<typeof scoreAt>, { dt: 0 });
+  const big = freshSave(); const g = settleRoll(big, { ...huge, paid: [one], total: one.ep } as ReturnType<typeof scoreAt>, { dt: 0, rng: seeded(1) });
   ok(g.events.map(e => e.type).join() === 'level,level,level,level,digit,level' && big.run.depth === 2, 'a huge roll chains level-ups through a digit-up');
+}
+/* ---------- Modules ---------- */
+{
+  ok(MODULES.length === 13 && MODULES.filter(m => m.rare).length === 6, '13 modules, 6 of them rare');
+  const ctx = (n: number, d: number, lic: string[] | 'all', more: Partial<ModCtx> = {}): ModCtx => {
+    const r = scoreAt(n, d), L = (b: { name: string }) => lic === 'all' || lic.includes(b.name);
+    return { r, earned: r.earned.filter(L), paid: r.paid.filter(L), outranked: r.outranked.filter(L), streak: 0, found: 0, ...more };
+  };
+  const one = (id: ModId, c: ModCtx) => fireAll([id], c)[0] ?? null;
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  ok(near(one('luckyCharm', ctx(777, 3, []))!.v, 1.25 ** 3) && one('luckyCharm', ctx(42, 3, [])) === null, 'Lucky Charm: ×1.25 for each 7 (777 is ×1.95), nothing without one');
+  ok(one('hotHand', ctx(5, 1, [], { streak: 3 }))!.v === 1.5 && one('hotHand', ctx(5, 1, [])) === null, 'Hot Hand: +0.5 per roll in the streak');
+  const o = ctx(0, 1, 'all'), reunion = one('reunion', o)!;
+  ok(reunion.kind === 'base' && reunion.v === Math.round(o.outranked.reduce((a, b) => a + b.ep, 0) * .25) && one('reunion', ctx(0, 1, [])) === null, `Family Reunion: licensed outranked badges pay 25% (${reunion.v} EP on 0)`);
+  const echo = one('echo', ctx(7, 1, ['Odd', 'Seven']))!;
+  ok(echo.kind === 'base' && echo.v === 1000 && echo.note === 'Seven', 'Echo Chamber: the top licensed badge (Seven, 1,000) pays twice');
+  ok(near(one('collector', ctx(5, 1, [], { found: 40 }))!.v, .4), 'Collector: +1% per badge found this dive');
+  const lowN = (() => { let n = 100; while (scoreAt(n, 3).tier > 1) n++; return n; })();
+  const lo = ctx(lowN, 3, []), hi = (() => { let n = 0; while (scoreAt(n, 3).tier < 4) n++; return ctx(n, 3, []); })();
+  ok(one('highRoller', lo)!.v === .5 && lo.r.tier < 4 && one('highRoller', hi)!.v === 8, 'High Roller: ×0.5 below Epic, ×8 at Epic and up');
+  ok(one('zeroPoint', ctx(0, 1, ['Clean']))!.v === 3 && one('zeroPoint', ctx(0, 1, [])) === null, 'Zero Point: +3 per licensed Void Depth badge (Clean on 0), nothing unlicensed');
+  ok(one('prime', ctx(7, 1, []))!.v === 3 && one('prime', ctx(8, 1, [])) === null, 'Prime Directive: ×3 on a prime, licence or not');
+  ok(one('mirror', ctx(7, 1, ['Palindrome']))!.v === 4 && one('mirror', ctx(7, 1, [])) === null, 'Mirror Mind: ×4 on a licensed Palindrome');
+  const nice = scoreAt(69, 2).earned.find(b => b.name === 'Nice');
+  ok(!!nice && one('meme', ctx(69, 2, ['Nice']))!.v === 5 && one('meme', ctx(69, 2, [])) === null, 'Meme Lord: ×5 on a licensed Meme Culture badge (69 is Nice)');
+  ok(near(one('ascender', ctx(1357, 4, []))!.v, .9) && one('ascender', ctx(9531, 4, [])) === null, 'Ascender: +0.3 per reel higher than the last (1357: three)');
+  const pc = ctx(7, 1, ['Odd', 'Seven', 'Heterogeneous']);
+  ok(one('penny', pc)!.v === pc.paid.filter(b => b.tier === 0).length && pc.paid.filter(b => b.tier === 0).length === 2, 'Penny Pincher: +1 per licensed Common badge that pays (Odd, Heterogeneous)');
+  ok(one('ballast', lo)!.v === 1.5 && one('ballast', hi) === null, `Ballast: ×1.5 on Trash and Common rolls only (${lowN} at depth 3)`);
+  // in a settled roll: MULT = (1 + adds) × muls, and base modules add to the paid EP
+  const s = freshSave(); s.run.shop.ballast = 2; s.run.modules = ['prime', 'echo', 'hotHand']; s.run.streak = 1;
+  const r = scoreAt(7, 1), b = settleRoll(s, r, { dt: 0, rng: seeded(1) });
+  const hot = r.tier >= 2 ? .5 * 2 : 0;
+  ok(b.paidEp === 1200 && b.base === 2200 && near(b.mult, (1 + .2 + hot) * 3) && b.xp === Math.round(2200 * b.mult) && b.fires.map(f => f.id).join() === (hot ? 'prime,echo,hotHand' : 'prime,echo'), `a roll of 7 with Prime Directive, Echo Chamber and Hot Hand: ${b.base} EP × ${b.mult.toFixed(2)} = ${b.xp} XP`);
+  ok(b.nodules === r.earned.length && s.meta.nodules === b.nodules && settleRoll(s, r, { dt: 0, rng: seeded(1) }).nodules === 0, `every badge's first find pays a Nodule (${b.nodules}), the second find nothing`);
+}
+/* ---------- Picks and the Rig ---------- */
+{
+  const s = freshSave();
+  const big = { ...scoreAt(7, 1) }; big.paid = [{ ...big.paid.find(x => x.name === 'Seven')!, ep: TABLE[5].start + 1 }];
+  const b = settleRoll(s, big as ReturnType<typeof scoreAt>, { dt: 0, rng: seeded(3) });
+  ok(b.picks === 5 && s.run.picks.length === 5 && s.run.picks.map(p => p.kind).join() === 'level,level,level,level,reel', 'every level-up queues a pick, and the one that adds a reel is a reel pick');
+  ok(s.run.picks.slice(0, 4).every(p => p.cards.length === 3 && p.cards[0].t === 'module') && s.run.picks[4].cards.every(c => c.t === 'module' && MODULES.find(m => m.id === c.id)!.rare), 'a level pick leads with a module; a reel pick offers three rare modules');
+  const a1 = JSON.stringify(drawPick(s, 'level', 2, seeded(9))), a2 = JSON.stringify(drawPick(s, 'level', 2, seeded(9)));
+  ok(a1 === a2, 'picks are drawn from the generator they are given');
+  const ids = new Set<string>(); let n = 0; for (let i = 0; i < 300; i++) for (const c of drawPick(s, 'level', 2, seeded(100 + i)).cards) { ids.add(c.t); if (c.t === 'module') n++; }
+  ok(['module', 'licence', 'salvage', 'stat'].every(t => ids.has(t)), 'level picks offer modules, licences, Salvage bundles and run stats');
+  const first = s.run.picks[0].cards[0] as { t: 'module'; id: ModId };
+  ok(takePick(s, 0)!.t === 'module' && s.run.modules.includes(first.id) && s.run.picks.length === 4, 'taking a module card slots it');
+  s.run.picks[0] = { kind: 'level', level: 3, cards: [{ t: 'licence', name: 'Palindrome' }, { t: 'salvage', v: salvageBundle(s) }, { t: 'stat', stat: 'luck', v: .1 }] };
+  takePick(s, 0); ok(s.run.licences.includes('Palindrome') && s.run.bought === 0, 'a licence card is free');
+  s.run.picks[0] = { kind: 'level', level: 4, cards: [{ t: 'stat', stat: 'luck', v: .1 }, { t: 'salvage', v: 15 }] };
+  takePick(s, 0); ok(Math.abs(luckOf(s) - 1.1) < 1e-9, 'a run stat card adds to the dive (+0.1 Luck)');
+  const sv = s.run.salvage; s.run.picks[0] = { kind: 'level', level: 5, cards: [{ t: 'salvage', v: 15 }] }; takePick(s, 0); ok(s.run.salvage === sv + 15, 'a Salvage card pays its bundle');
+  s.meta.nodules = 0; ok(!rerollPick(s, seeded(1)), 'a reroll needs a Nodule');
+  s.meta.nodules = 2; const before = JSON.stringify(s.run.picks[0]); ok(rerollPick(s, seeded(77)) && s.meta.nodules === 1 && JSON.stringify(s.run.picks[0]) !== before, 'a reroll costs one Nodule and redraws the pick');
+  // the Rig
+  const g = freshSave();
+  ok(slotsOf(g) === 3 && slotCost(g) === 30, 'the Rig starts with 3 slots; the 4th costs 30 Nodules');
+  g.meta.nodules = 100; ok(!buySlot(g) && g.meta.nodules === 100, 'the Rig opens at level 2 of a dive');
+  g.run.level = 2; ok(buySlot(g) && slotsOf(g) === 4 && slotCost(g) === 60 && g.meta.nodules === 70, 'slots cost ×2 each');
+  g.meta.slots = 5; ok(slotsOf(g) === 8 && slotCost(g) === Infinity && !buySlot(g), 'eight slots at most');
+  const h = freshSave(); h.meta.nodules = 80; h.run.level = 2; fillOffers(h, seeded(5));
+  ok(h.run.offers.length === 3 && new Set(h.run.offers).size === 3, 'the Rig shop offers three different modules');
+  const pick = h.run.offers[0], cost = MODULES.find(m => m.id === pick)!.rare ? 50 : 25;
+  ok(buyModule(h, pick, seeded(6)) && h.run.modules.includes(pick) && h.meta.nodules === 80 - cost && h.run.offers.length === 3 && !h.run.offers.includes(pick), `buying a module costs ${cost} Nodules and restocks the shop`);
+  h.run.modules = ['prime', 'echo', 'meme']; addModule(h, 'ballast');
+  ok(h.run.stash.includes('ballast') && h.run.modules.length === 3, 'a module that doesn\'t fit waits in the stash');
+  ok(!toggleSlot(h, 'ballast') && toggleSlot(h, 'echo') && toggleSlot(h, 'ballast') && h.run.modules.join() === 'prime,meme,ballast' && h.run.stash.join() === 'echo', 'unslot one to slot another');
+  ok(MOD_IDS.length === 13, 'every module has an id');
 }
 /* ---------- Roll timing for the bot ---------- */
 {
@@ -173,7 +245,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
 {
   const t = Date.now(), a = runBot({ seed: 1, minutes: 30 }), b = runBot({ seed: 1, minutes: 30 });
   ok(JSON.stringify(a.at) === JSON.stringify(b.at) && a.rolls === b.rolls, `the bot is repeatable (${a.rolls} rolls in 30 minutes of play, ${Date.now() - t} ms)`);
-  ok(a.levelAt[2] !== null && a.levelAt[2]! < 5 && a.at['first licence'] < 2 && a.at['first upgrade'] < 10, `the bot levels up and buys early (first licence at ${a.at['first licence'].toFixed(1)} min, Lv 2 at ${a.levelAt[2]!.toFixed(1)} min)`);
+  ok(a.levelAt[2] !== null && a.levelAt[2]! < 5 && a.at['first licence'] < 2 && a.at['first upgrade'] < 10 && a.at['first module'] < 3, `the bot levels up and buys early (first licence at ${a.at['first licence'].toFixed(1)} min, Lv 2 at ${a.levelAt[2]!.toFixed(1)} min, first module at ${a.at['first module'].toFixed(1)} min)`);
 }
 
 /* ---------- Save and load ---------- */
@@ -192,6 +264,9 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   const bad = parseDescent(JSON.stringify({ run: { level: 99, depth: 1, xp: -5, rolls: 'x', shop: { winch: 50 } }, opts: { speed: 'warp' }, meta: { best: { '9': { n: 1, total: 1, tier: 1 } }, log: [{ n: 1 }] } }));
   ok(bad.run.level === 30 && bad.run.depth === 6 && bad.run.xp === 0 && bad.run.rolls === 0 && bad.run.shop.winch === 10 && bad.opts.speed === 'show' && !Object.keys(bad.meta.best).length && !bad.meta.log.length, 'bad values are repaired, depth follows level');
   const lic = parseDescent(JSON.stringify({ run: { licences: ['Pair', 'Pair', 'Nope', 7, 'Flush'] } }));
+  const mr = parseDescent(JSON.stringify({ meta: { slots: 1, nodules: 4.7 }, run: { modules: ['prime', 'echo', 'nope', 'prime', 'meme', 'ballast', 'hotHand'], stash: ['echo', 'zeroPoint'], offers: ['prime', 'collector'], picks: [{ kind: 'level', level: 2, cards: [{ t: 'module', id: 'mirror' }] }, { kind: 'x', cards: [] }, { kind: 'reel', level: 5, cards: [{ t: 'module', id: 'bogus' }] }], found: ['Pair', 'zzz'] } }));
+  ok(mr.run.modules.join() === 'prime,echo,meme,ballast' && mr.run.stash.join() === 'hotHand,zeroPoint' && mr.run.offers.join() === 'collector' && mr.meta.nodules === 4, 'modules repair: known ids once each, extras past the slots go to the stash, offers exclude owned');
+  ok(mr.run.picks.length === 1 && mr.run.found.join() === 'Pair', 'picks and finds repair: broken entries dropped');
   ok(lic.run.licences.join() === 'Pair,Flush' && parseDescent(JSON.stringify({ run: {} })).run.licences.length === 13, 'licences repair: unknown names and repeats dropped; a save without them starts with the starter set');
   const behind = parseDescent(JSON.stringify({ ...s, run: { ...s.run, level: 1, depth: 1, xp: TABLE[7].start } }));
   ok(behind.run.level === 8 && behind.run.depth === 2, 'a level the XP already passed is caught up on load');
@@ -202,6 +277,7 @@ ok(TABLE.every(r => r.depth === depthOf(r.level) && r.step >= 1 && r.step <= 5),
   const m = migrateV1(JSON.stringify(v1))!;
   ok(m.pressure === 3 && m.save.meta.pressure === 3 && m.save.meta.pressureEarned === 3 && m.save.run.level === 1 && m.save.run.xp === 0, 'v1: 30M XP becomes 3 Pressure and a fresh dive at level 1');
   ok(m.save.meta.rolls === 900 && m.save.meta.badges.Palindrome === 2 && m.save.meta.best['4'].total === 88000 && m.save.meta.log[0].x === 88000 && m.save.meta.tiers[6] === 9, 'v1: rolls, badges, bests, tiers and log carry over');
+  ok(m.save.meta.nodules === 2, 'v1: each badge already found pays its first-find Nodule');
   ok(migrateV1(JSON.stringify({ ...v1, xp: 5 }))!.pressure === 1 && migrateV1(JSON.stringify({ rolls: 0 })) === null && migrateV1('nope') === null, 'v1: anyone who rolled gets at least 1 Pressure; an empty v1 converts to nothing');
   mem.clear(); mem.set(V1_KEY, JSON.stringify(v1));
   const loaded = loadDescent();

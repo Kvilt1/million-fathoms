@@ -12,8 +12,9 @@ import { PACING } from '../descent/pacing';
 import { botReport, fmtMin } from '../descent/bot';
 import { Box, Icon, Row, Outranked, cssVars } from './parts';
 import { PaneWinch } from './descent/WinchRoom';
+import { PaneRig } from './descent/Rig';
 
-const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', winch: 'Winch Room', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
+const TAB_NAMES: Record<Tab, string> = { log: 'Log', codex: 'Badges', sets: 'Sets', check: 'Check a number', winch: 'Winch Room', rig: 'Rig', how: 'How it scores', settings: 'Settings', levels: 'Level table' };
 
 export function Drawer() {
   const { V } = useGame();
@@ -44,6 +45,7 @@ export function Drawer() {
             tab === 'how' ? <PaneHow /> :
             tab === 'levels' ? <PaneLevels /> :
             tab === 'winch' ? <PaneWinch /> :
+            tab === 'rig' ? <PaneRig /> :
             <PaneSettings confirm={confirm} setConfirm={setConfirm} confirmD={confirmD} setConfirmD={setConfirmD} />
           )}
         </div>
@@ -228,6 +230,8 @@ function PaneHow() {
     <h3>Badge rarity</h3><p>Common appears on over 10% of rolls, Uncommon on 1 to 10%, Rare on 0.1 to 1%, Epic on 0.01 to 0.1%, Anomaly on 0.001 to 0.01%, and Mythic on less than 0.001%.</p>
     <h3>Descent</h3><p>Descent starts you with one reel rolling 0 to 9. Each depth adds a reel: depth <i>d</i> rolls 0 to 10<sup>d</sup> − 1, and depth 6 rolls 0 to 1,000,000 like Classic. The rules are the same, but a badge is worth 100 divided by its chance <b>at your depth</b>, so its value changes as you go deeper, and some badges can't happen until you have more reels. A roll's tier comes from how it ranks among every roll at your depth. Descent has its own save, separate from Classic.</p>
     <h3>XP and MULT</h3><p>EP is still the true score of the number you rolled: it sets the tier and never changes. What fills the level bar is <b>XP = EP × MULT</b>. MULT starts at 1 and grows with what you build, so the same roll pays more as the dive goes on. Five levels make a depth, and the fifth adds the next reel.</p>
+    <h3>Modules and the Rig</h3><p>Modules fire after the badges, in slot order: some add to MULT (+), some multiply it (×), and some add EP to what the roll paid. MULT = (1 + every +) × every ×, so a few × modules make the big numbers; at MULT 10 the XP line catches fire. Modules that count badges count only licensed ones. The Rig starts with 3 slots; more cost Nodules, up to 8. Its shop sells modules for Nodules, and every badge's first find ever pays a Nodule.</p>
+    <h3>Level-up picks</h3><p>Every level-up offers 1 of 3 cards: a module, a free licence, a Salvage bundle or a run stat. Keys 1 to 3 take one, R rerolls for a Nodule, and Esc puts it off until you press P. The level-up that adds a reel offers rare modules. Modules, licences and run stats last until you Resurface.</p>
     <h3>Licences</h3><p>A dive starts with Even, Odd and the Single Digit family (Zero to Nine) licensed. Every other badge still triggers, lights its digits and counts toward your EP and tier, but shows as an <b>unknown signal</b> and pays no XP. Licence badges in the Badges tab with Salvage. Each licence costs more than the last (×1.25), and a badge your depth can't roll yet costs half. On average every badge pays about 100 EP a roll, so each licence is worth about the same; rare ones pay it all at once. A licensed badge outranked in its family by an unlicensed one pays nothing.</p>
     <h3>Salvage</h3><p>Every roll also pays Salvage: the square root of how many typical rolls it's worth, rounded up. A typical roll pays 1, a roll worth 100 typical ones pays 10. Spend it in the Winch Room on Ballast Tanks (MULT), Salvage Nets, the Winch (a faster reveal; level 5 unlocks Fast and level 10 Turbo) and Sonar (Luck).</p>
     <h3>Luck</h3><p>Classic never changes the odds, and neither does Descent: every number is equally likely to be drawn. Luck changes how many are drawn. At Luck 1.3 a press sounds one number, plus a second one 30% of the time, and keeps whichever scores more EP; the other flicks past as a ghost. Two numbers make a roll in the top 10% about twice as likely: 1 − 0.9² = 19%.</p>

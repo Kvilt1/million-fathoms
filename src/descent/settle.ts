@@ -6,6 +6,8 @@
 import { gain, type LevelEvent, type Progress } from './levels';
 import { salvageBase, salvageMult, isLicensed } from './economy';
 import { PACING } from './pacing';
+import { fireAll, type Fire } from './modules';
+import { drawPick, type Rng } from './picks';
 import { SETS, setDone, completeSets, type BadgeSet } from '../game/sets';
 import { badgeAt, type DResult } from './score';
 import type { DSave } from './state';
@@ -19,16 +21,19 @@ export interface Breakdown {
   r: DResult;
   /** the EP that pays XP, and the MULT parts in the order they fire */ base: number; terms: Term[]; mult: number; xp: number;
   /** paid badges that were licensed; the rest show as unknown signals */ lic: Set<string>;
+  /** licensed paid EP before modules, MULT before modules, and every module that fired, in slot order */ paidEp: number; staticMult: number; fires: Fire[];
+  /** Nodules from first finds, and picks queued by level-ups */ nodules: number; picks: number;
   salvage: number;
   /** progress before the roll, and every level-up it caused */ before: Progress; events: LevelEvent[];
   fresh: Set<string>; best: boolean; doneSets: BadgeSet[];
 }
-export interface Env { /** seconds of play since the last press, capped */ dt: number }
+export interface Env { /** seconds of play since the last press, capped */ dt: number; /** draws pick cards */ rng: Rng }
 
 /** MULT's parts for a roll, in the order the reveal shows them firing. */
 export function termsFor(s: DSave): Term[] {
   const t: Term[] = [];
   if (s.run.shop.ballast) t.push({ src: 'Ballast Tanks', kind: 'add', v: P.shop.ballast.per * s.run.shop.ballast });
+  if (s.run.perks.mult) t.push({ src: 'Pick bonuses', kind: 'add', v: s.run.perks.mult });
   if (s.meta.pressureEarned) t.push({ src: 'Pressure', kind: 'mul', v: 1 + P.pressureXp * s.meta.pressureEarned });
   return t;
 }
@@ -53,14 +58,26 @@ export function settleRoll(s: DSave, r: DResult, env: Env): Breakdown {
   if (best) meta.best[k] = { n: r.n, total: r.total, tier: r.tier };
   meta.last = { n: r.n, d: r.d };
 
-  const lic = new Set(r.paid.filter(b => isLicensed(s, b.name)).map(b => b.name));
-  const base = r.paid.reduce((a, b) => a + (lic.has(b.name) ? b.ep : 0), 0), terms = termsFor(s), mult = multOf(terms), xp = Math.round(base * mult);
+  for (const b of r.earned) if (!run.found.includes(b.name)) run.found.push(b.name);
+  run.streak = r.tier >= 2 ? run.streak + 1 : 0;
+  const nodules = fresh.size * P.nodules.perFind; meta.nodules += nodules;
+
+  // XP: licensed paid EP, plus what base modules add, × MULT (the shop, picks and Pressure, then the modules)
+  const licd = (b: { name: string }) => isLicensed(s, b.name), lic = new Set(r.paid.filter(licd).map(b => b.name));
+  const paid = r.paid.filter(b => lic.has(b.name)), paidEp = paid.reduce((a, b) => a + b.ep, 0);
+  const fires = fireAll(run.modules, { r, earned: r.earned.filter(licd), paid, outranked: r.outranked.filter(licd), streak: run.streak, found: run.found.length });
+  const statics = termsFor(s), staticMult = multOf(statics);
+  const terms: Term[] = [...statics, ...fires.flatMap(f => f.kind === 'base' ? [] : [{ src: f.src, kind: f.kind, v: f.v }])];
+  const base = paidEp + fires.reduce((a, f) => a + (f.kind === 'base' ? f.v : 0), 0), mult = multOf(terms), xp = Math.round(base * mult);
   const salvage = salvageBase(r.total, r.d) * salvageMult(s);
   run.salvage += salvage;
   const before: Progress = { level: run.level, depth: run.depth, xp: run.xp }, g = gain(before, xp);
   run.level = g.p.level; run.depth = g.p.depth; run.xp = g.p.xp;
+  // every level-up queues a pick; the one that adds a reel offers rare modules
+  let picks = 0;
+  for (const e of g.events) if (e.type !== 'max') { run.picks.push(drawPick(s, e.type === 'digit' ? 'reel' : 'level', e.level, env.rng)); picks++; }
 
   meta.log.unshift({ n: r.n, d: r.d, t: r.total, k: r.tier, f: fresh.size, x: xp });
   if (meta.log.length > 300) meta.log.length = 300;
-  return { r, base, terms, mult, xp, lic, salvage, before, events: g.events, fresh, best: best && had, doneSets };
+  return { r, base, terms, mult, xp, lic, paidEp, staticMult, fires, nodules, picks, salvage, before, events: g.events, fresh, best: best && had, doneSets };
 }

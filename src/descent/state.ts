@@ -3,6 +3,7 @@
    stats, the codex, and the currencies that survive a Resurface. `opts` are Descent's own settings. */
 
 import { PACING } from './pacing';
+import type { ModId } from './modules';
 
 export type DSpeed = 'show' | 'fast' | 'turbo';
 export const SHOP_IDS = ['ballast', 'nets', 'winch', 'sonar'] as const;
@@ -11,6 +12,13 @@ export interface DBest { n: number; total: number; tier: number }
 /** One logged roll: number, depth, EP, tier, new badges, and the XP it paid. */
 export interface DLog { n: number; d: number; t: number; k: number; f: number; x: number }
 
+/** A level-up pick card: a module, a free licence, a Salvage bundle, or a run stat. */
+export type Card = { t: 'module'; id: ModId } | { t: 'licence'; name: string } | { t: 'salvage'; v: number } | { t: 'stat'; stat: StatId; v: number };
+export const STAT_IDS = ['salvage', 'luck', 'mult'] as const;
+export type StatId = typeof STAT_IDS[number];
+/** A pick waiting to be taken: 1 of 3 cards. `reel` picks come with a new reel and offer rare modules. */
+export interface Pick { kind: 'level' | 'reel'; level: number; cards: Card[] }
+
 export interface Run {
   /** depth is the number of reels; level and xp are this dive's */ depth: number; level: number; xp: number;
   rolls: number;
@@ -18,6 +26,10 @@ export interface Run {
   /** Winch Room levels owned */ shop: Record<ShopId, number>;
   /** badges licensed to pay XP this dive, and how many licences were bought (the price grows with it) */ licences: string[]; bought: number;
   /** play time in seconds this dive: the sum of roll durations */ play: number;
+  /** slotted modules in firing order, owned but unslotted ones, and the Rig shop's offers */ modules: ModId[]; stash: ModId[]; offers: ModId[];
+  /** picks waiting, oldest first */ picks: Pick[];
+  /** Uncommon-or-better rolls in a row (Hot Hand), and distinct badges found this dive (Collector) */ streak: number; found: string[];
+  /** run stats from picks: +Salvage multiplier, +Luck, +MULT */ perks: Record<StatId, number>;
 }
 export interface Meta {
   /** lifetime Descent rolls, EP and rolls per tier, and the latest 300 rolls, newest first */
@@ -27,6 +39,7 @@ export interface Meta {
   /** the last roll, to show again on load */ last: { n: number; d: number } | null;
   /** Pressure held (to spend) and ever earned (each adds to MULT forever) */ pressure: number; pressureEarned: number;
   /** lifetime play time in seconds */ play: number;
+  /** Nodules held (kept between dives) and module slots bought with them */ nodules: number; slots: number;
   /** wall-clock ms of the last save */ seen: number;
 }
 export interface DOpts { /** chosen speed; the Winch decides what's unlocked */ speed: DSpeed }
@@ -37,9 +50,11 @@ export const freshRun = (): Run => ({
   shop: { ballast: 0, nets: 0, winch: 0, sonar: 0 },
   licences: [...PACING.licences.start], bought: 0,
   play: 0,
+  modules: [], stash: [], offers: [], picks: [], streak: 0, found: [],
+  perks: { salvage: 0, luck: 0, mult: 0 },
 });
 export const freshMeta = (): Meta => ({
   rolls: 0, life: 0, tiers: [0, 0, 0, 0, 0, 0, 0], log: [], best: {}, badges: {}, last: null,
-  pressure: 0, pressureEarned: 0, play: 0, seen: 0,
+  pressure: 0, pressureEarned: 0, play: 0, seen: 0, nodules: 0, slots: 0,
 });
 export const freshSave = (): DSave => ({ v: 2, run: freshRun(), meta: freshMeta(), opts: { speed: 'show' } });

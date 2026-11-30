@@ -204,7 +204,7 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   expect(await dp.evaluate(() => MF.descent.mode) === 'descent' && await reelCount(dp) === 1, 'Descent starts with one reel');
   const lv0 = await lvlText(dp);
   expect(lv0 === `Lv 1 · Depth 1 · 0 / ${(await dp.evaluate(() => MF.descent.levels[0].req)).toLocaleString('en-US')} XP`, `level bar reads "${lv0}"`);
-  expect(await dp.$('[data-open=log]') && await dp.$('[data-open=sets]') && !(await dp.$('[data-open=check]')) && !(await dp.$('[data-open=levels]')) && await dp.$('[data-open=codex]'), 'Descent dock: Log and Sets, no Check; no Level table without #dev');
+  expect(await dp.$('[data-open=log]') && await dp.$('[data-open=rig]') && await dp.$('[data-open=sets]') && !(await dp.$('[data-open=check]')) && !(await dp.$('[data-open=levels]')) && await dp.$('[data-open=codex]'), 'Descent dock: Rig, Log and Sets, no Check; no Level table without #dev');
   const sub0 = await dp.textContent('#lvlSub');
   expect(/^~\d+ rolls to Lv 2 · reel 2 in 5 levels: \+37 badges$/.test(sub0), `level teaser reads "${sub0}"`);
   await dp.screenshot({ path: `${OUT}/d1-idle.png` });
@@ -278,6 +278,16 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   expect(up.flash.includes('Sunlight Zone'), `digit-up flashes the new zone (${up.flash.join(', ')})`);
   expect(upToast, 'digit-up toast says how many badges the reel opened');
   expect((await lvlText(dp)).startsWith('Lv 6 · Depth 2 · '), 'the bar moves on to level 6');
+  // the digit-up's pick: three rare modules; Space doesn't roll while it's open; key 1 takes the first
+  await dp.waitForSelector('#pick:not([hidden])', { timeout: 5000 });
+  const pk = await dp.evaluate(() => ({ cards: [...document.querySelectorAll('#pick .pcard')].map(c => c.className), head: document.querySelector('#pick .bx-t').textContent, rolls: MF.descent.state.meta.rolls }));
+  await dp.screenshot({ path: `${OUT}/d3b-pick.png` });
+  expect(pk.cards.length === 3 && pk.cards.every(c => c.includes('pc-module') && c.includes('rare')) && pk.head.includes('reel 2'), `a new reel offers 1 of 3 rare modules ("${pk.head.replace(/[+-]/g, '').trim()}")`);
+  await dp.keyboard.press('Space'); await dp.waitForTimeout(200);
+  expect(await dp.evaluate(n => !MF.game.busy && MF.descent.state.meta.rolls === n, pk.rolls), 'Space does not roll while a pick is open');
+  await dp.keyboard.press('1'); await dp.waitForTimeout(200);
+  const took = await dp.evaluate(() => ({ mods: MF.descent.state.run.modules, picks: MF.descent.state.run.picks.length, open: !document.getElementById('pick').hidden, strip: [...document.querySelectorAll('#rigStrip .rm:not(.empty)')].map(e => e.dataset.rm), empty: document.querySelectorAll('#rigStrip .rm.empty').length }));
+  expect(took.mods.length === 1 && took.picks === 0 && !took.open && took.strip.join() === took.mods.join() && took.empty === 2, `key 1 takes the card: ${took.mods} is slotted and shows in the rig strip`);
   // codex at depth 2
   await dp.click('[data-open=codex]'); await dp.waitForTimeout(300);
   const cx = await dp.evaluate(() => ({ cards: document.querySelectorAll('.card').length, deeper: document.querySelectorAll('.card.deeper').length, up: document.querySelectorAll('.trend.up').length, down: document.querySelectorAll('.trend.down').length, nw: document.querySelectorAll('.trend.new').length, head: document.getElementById('cDepth').textContent }));
@@ -285,6 +295,32 @@ const expect = (ok, what) => { console.log(ok ? '  ok  ' : '  FAIL', what); if (
   await dp.screenshot({ path: `${OUT}/d4-codex.png` });
   expect(cx.cards === 233 && cx.deeper > 0 && cx.up + cx.down + cx.nw > 0 && cx.head.includes('depth 2') && want2 === `Deeper ${cx.deeper}`, `Descent codex: depth-2 values, ${cx.deeper} deeper, ${cx.up} up, ${cx.down} down, ${cx.nw} new`);
   await dp.keyboard.press('Escape');
+  // the Rig: Nodules buy modules from its shop
+  await dp.evaluate(() => MF.descent.give({ nodules: 200 }));
+  await dp.keyboard.press('r'); await dp.waitForTimeout(250);
+  const rg0 = await dp.evaluate(() => ({ slots: document.querySelectorAll('#rigSlots .mod').length, shop: [...document.querySelectorAll('#rigShop [data-mod-buy]')].map(b => b.dataset.modBuy), nod: MF.descent.state.meta.nodules }));
+  await dp.click(`[data-mod-buy="${rg0.shop[0]}"]`); await dp.waitForTimeout(100);
+  const rg1 = await dp.evaluate(() => ({ mods: MF.descent.state.run.modules, nod: MF.descent.state.meta.nodules, shop: document.querySelectorAll('#rigShop [data-mod-buy]').length }));
+  await dp.screenshot({ path: `${OUT}/d4b-rig.png` });
+  expect(rg0.slots === 3 && rg0.shop.length === 3 && rg1.mods.length === 2 && rg1.mods.includes(rg0.shop[0]) && rg1.nod < rg0.nod && rg1.shop === 3, `Rig: buying ${rg0.shop[0]} for ${rg0.nod - rg1.nod} Nodules fills a slot, and the shop restocks`);
+  await dp.keyboard.press('Escape');
+  // modules fire after the badges: Prime Directive ×3, Lucky Charm ×1.25 and Mirror Mind ×4 on 7 make MULT 15, and the XP line catches fire
+  await dp.evaluate(() => { MF.descent.give({ modules: ['prime', 'luckyCharm', 'mirror'] }); window.__fired = []; new MutationObserver(() => { const on = document.querySelector('#rigStrip .rm.on'); if (on && window.__fired.at(-1) !== on.textContent) window.__fired.push(on.textContent); }).observe(document.getElementById('dHud'), { subtree: true, childList: true, attributes: true }); });
+  await dp.evaluate(() => { MF.play(7); });
+  await settle(dp); await dp.waitForTimeout(150);
+  const fx = await dp.evaluate(() => ({ fired: window.__fired, xpline: document.getElementById('xpline').textContent, fire: document.getElementById('xpline').classList.contains('fire'), last: { mult: MF.descent.last.mult, base: MF.descent.last.base, xp: MF.descent.last.xp }, pickOpen: !document.getElementById('pick').hidden, picks: MF.descent.state.run.picks.length }));
+  await dp.screenshot({ path: `${OUT}/d4c-fire.png` });
+  expect(fx.fired.join(' | ') === 'Prime Directive ×3 | Lucky Charm ×1.25 | Mirror Mind ×4', `the rig strip lights each module as it fires (${fx.fired.join(' | ')})`);
+  expect(Math.abs(fx.last.mult - 15) < 1e-9 && fx.xpline === `paid ${fx.last.base.toLocaleString('en-US')} EP × 15.00 = ${fx.last.xp.toLocaleString('en-US')} XP` && fx.fire, `MULT 15 and the XP line is on fire: "${fx.xpline}"`);
+  // that roll levelled up: put the pick off with Esc, and it waits behind P
+  expect(fx.pickOpen && fx.picks > 0, `the roll's level-ups opened a pick (${fx.picks} waiting)`);
+  await dp.keyboard.press('Escape'); await dp.waitForTimeout(100);
+  const wait1 = await dp.evaluate(() => ({ open: !document.getElementById('pick').hidden, chip: document.getElementById('hPick')?.textContent }));
+  await dp.keyboard.press('p'); await dp.waitForTimeout(100);
+  const wait2 = await dp.evaluate(() => !document.getElementById('pick').hidden);
+  expect(!wait1.open && /^\d+ picks? waiting \[p\]$/.test(wait1.chip) && wait2, `Esc puts a pick off ("${wait1.chip}") and P opens it again`);
+  await dp.keyboard.press('Escape');
+  await dp.evaluate(() => MF.descent.jump(6)); await dp.waitForTimeout(100);
   // progress survives a reload, in Descent mode
   await dp.waitForTimeout(400); await dp.reload(); await dp.waitForTimeout(700);
   expect(await dp.evaluate(() => MF.descent.mode === 'descent' && MF.descent.state.run.depth === 2 && MF.descent.state.run.shop.winch === 10) && await reelCount(dp) === 2, 'Descent mode, depth and upgrades survive a reload');

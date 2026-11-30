@@ -8,8 +8,8 @@ export const fmtS = (v: number) => Math.floor(v + 1e-9).toLocaleString('en-US');
 
 /** Salvage a roll pays before multipliers: ceil(sqrt(EP ÷ the depth's median)), at least 1. */
 export const salvageBase = (total: number, d: number) => Math.max(P.salvage.min, Math.ceil(Math.sqrt(Math.max(0, total) / STATS[d - 1].median) - 1e-9));
-/** The Salvage multiplier from Salvage Nets. */
-export const salvageMult = (s: DSave) => 1 + P.shop.nets.per * s.run.shop.nets;
+/** The Salvage multiplier from Salvage Nets and run stats. */
+export const salvageMult = (s: DSave) => 1 + P.shop.nets.per * s.run.shop.nets + s.run.perks.salvage;
 
 /* ---------- The Winch Room ---------- */
 export interface ShopItem { id: ShopId; name: string; what: string; now: (lvl: number) => string }
@@ -57,7 +57,7 @@ export function steadiestUnlicensed(s: DSave) {
 }
 
 /* ---------- Luck, the Winch and speeds ---------- */
-export const luckOf = (s: DSave) => Math.min(P.luck.max, P.luck.base + P.shop.sonar.per * s.run.shop.sonar);
+export const luckOf = (s: DSave) => Math.min(P.luck.max, P.luck.base + P.shop.sonar.per * s.run.shop.sonar + s.run.perks.luck);
 export const winchFactorAt = (lvl: number) => P.shop.winch.per ** lvl;
 export const winchFactor = (s: DSave) => winchFactorAt(s.run.shop.winch);
 /** Speeds the Winch has unlocked, slowest first. */

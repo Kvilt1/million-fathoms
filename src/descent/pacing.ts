@@ -8,9 +8,10 @@ export const PACING = {
   maxDepth: 6,
   /** Level requirement in XP: levelBase × levelGrowth^(level - 1), rounded to sigFigs. XP = EP × MULT and
       MULT grows over a run, so requirements must grow faster than EP does. Tuned with the pacing bot:
-      a first dive reaches reel 2 in about 4 minutes, reel 3 in about 17 and reel 4 in about 50. */
-  levelBase: 5000,
-  levelGrowth: 1.4,
+      a first dive takes its first pick (and module) at about 1 minute, reaches reel 2 in about 4, reel 3
+      in about 15 and reel 4 in about 45. */
+  levelBase: 12000,
+  levelGrowth: 1.45,
   sigFigs: 2,
 
   /** Salvage per roll: ceil(sqrt(EP ÷ the depth's median EP)). A median roll pays 1, a 100× roll 10. */
@@ -41,4 +42,23 @@ export const PACING = {
     start: ['Even', 'Odd', 'Single Digit', 'Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'],
     base: 10, growth: 1.25, deeper: 0.5,
   },
+
+  /** Nodules: kept between dives. Each badge's first find ever pays `perFind`. */
+  nodules: { perFind: 1 },
+  /** The Rig. `start` module slots, more bought with Nodules (slotBase × slotGrowth^bought) up to `max`.
+      The Rig's shop shows `offers` modules at `common` or `rare` Nodules each; rerolling it costs `reroll`.
+      Its shop and slots open at level `opensAt` of each dive, so a dive's first module is its first pick. */
+  rig: { start: 3, max: 8, slotBase: 30, slotGrowth: 2, common: 25, rare: 50, offers: 3, reroll: 1, opensAt: 2 },
+  /** Level-up picks: 1 of 3 cards. The first card is always a module (a new reel offers rare modules only);
+      the others are drawn by `weights`. A Salvage bundle is `salvage` × the next licence's price; a run
+      stat adds `stat`; a reroll costs `reroll` Nodules. Common modules are drawn `commonWeight` times as
+      often as rare ones. */
+  picks: { weights: { module: 2, licence: 3, salvage: 2, stat: 2 }, commonWeight: 3, salvage: 1.5, stat: { salvage: 0.1, luck: 0.1, mult: 0.1 }, reroll: 1 },
+  /** The modules' numbers (see modules.ts for what each does). */
+  mods: {
+    luckyCharm: 1.25, hotHand: 0.5, reunion: 0.25, collector: 0.01, highRollerLow: 0.5, highRollerHigh: 8, highRollerTier: 4,
+    zeroPoint: 3, prime: 3, mirror: 4, meme: 5, ascender: 0.3, penny: 1, ballast: 1.5, ballastTier: 1,
+  },
+  /** MULT at which the XP line catches fire. */
+  fireAt: 10,
 };
